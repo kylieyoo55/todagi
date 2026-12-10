@@ -1,0 +1,65 @@
+import type { ImageSourcePropType } from "react-native";
+
+export type Gender = "female" | "male";
+export type AgeGroup = "teen" | "twenties" | "forties";
+export type Language = "ko" | "en";
+export type RelationshipStatus = "trial" | "confirmed";
+
+export interface Character {
+  id: string;
+  name: string;
+  personality: string;
+  bio: string;
+  gender: Gender;
+  ageGroup: AgeGroup;
+  photo: ImageSourcePropType;
+  voice: string;
+}
+
+export interface Message {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: number;
+  reported?: boolean;
+}
+
+export interface Relationship {
+  id: string;
+  characterId: string;
+  status: RelationshipStatus;
+  startedAt: number;
+  messages: Message[];
+  memory: string;
+}
+
+export interface Preferences {
+  gateDone: boolean;
+  myGender: Gender | null;
+  myAge: AgeGroup | null;
+  gender: Gender;
+  ageGroup: AgeGroup;
+  language: Language;
+  nickname: string;
+  autoVoice: boolean;
+  consents: boolean[];
+}
+
+export interface AppData {
+  ownerUserId: string | null;
+  preferences: Preferences;
+  relationships: Relationship[];
+  pastCharacterIds: string[];
+}
+
+export const DEFAULT_PREFERENCES: Preferences = {
+  gateDone: false,
+  myGender: null,
+  myAge: null,
+  gender: "female",
+  ageGroup: "twenties",
+  language: "ko",
+  nickname: "",
+  autoVoice: false,
+  consents: [false, false, false, false],
+};

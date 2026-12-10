@@ -1,0 +1,38 @@
+{
+  "expo": {
+    "name": "토다기 Todagi",
+    "slug": "todagi",
+    "version": "1.0.0",
+    "scheme": "todagi",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#FFFEFC",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.todagi.app"
+    },
+    "android": {
+      "package": "com.todagi.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#FFFEFC",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "name": "토다기 Todagi",
+      "shortName": "토다기",
+      "display": "standalone",
+      "orientation": "portrait",
+      "backgroundColor": "#FFFEFC",
+      "themeColor": "#202044"
+    },
+    "plugins": [
+      "expo-asset"
+    ]
+  }
+}
