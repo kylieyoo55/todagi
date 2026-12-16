@@ -9,6 +9,7 @@ export function CharacterCard({
   active,
   isContinuing,
   busy,
+  locked = false,
   onStart,
   chatLabel,
   myFriendLabel,
@@ -18,6 +19,8 @@ export function CharacterCard({
   active: boolean;
   isContinuing: boolean;
   busy: boolean;
+  /** Greyed out and not tappable: a regular user's friend box is full. */
+  locked?: boolean;
   onStart: () => void;
   chatLabel: string;
   myFriendLabel: string;
@@ -37,7 +40,10 @@ export function CharacterCard({
     </View>
   );
   return (
-    <View style={[styles.characterCard, wide && styles.characterCardWide]}>
+    <View
+      style={[styles.characterCard, wide && styles.characterCardWide, locked && styles.characterCardLocked]}
+      accessibilityState={{ disabled: locked }}
+    >
       {wide ? (
         <View style={styles.characterCardHeading}>
           <Text style={styles.cardTitle}>{character.name}</Text>
@@ -48,7 +54,7 @@ export function CharacterCard({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${character.name}, ${chatLabel}`}
-          disabled={busy}
+          disabled={busy || locked}
           onPress={onStart}
           style={styles.mobilePhotoPressable}
         >
@@ -63,7 +69,7 @@ export function CharacterCard({
               label={chatLabel}
               compact
               variant={isContinuing ? "continuing" : "primary"}
-              disabled={busy}
+              disabled={busy || locked}
               onPress={onStart}
             />
           </View>

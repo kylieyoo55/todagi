@@ -95,6 +95,7 @@ export const styles = StyleSheet.create({
   pillContinuing: { backgroundColor: "#E8E2F8" },
   pillDanger: { backgroundColor: colors.danger },
   pillDisabled: { backgroundColor: "#E6E3EA" },
+  characterCardLocked: { opacity: 0.4 },
   pillText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700", textAlign: "center" },
   pillOutlineText: { color: colors.ink },
   pillLightText: { color: colors.ink },

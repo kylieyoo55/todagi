@@ -14,6 +14,7 @@ export function HomeScreen() {
     busy,
     authUser,
     isAdmin,
+    confirmedFriendCount,
     scrollRef,
     characters,
     text,
@@ -71,6 +72,9 @@ export function HomeScreen() {
               (item) => item.characterId === character.id,
             );
             const active = relationship?.status === "confirmed";
+            // Admins have no limit. Everyone else: once two friends are kept,
+            // every other friend is greyed out until one is removed.
+            const locked = !isAdmin && confirmedFriendCount >= 2 && !active;
             return (
               <CharacterCard
                 key={character.id}
@@ -79,8 +83,9 @@ export function HomeScreen() {
                 active={active}
                 isContinuing={!!relationship}
                 busy={busy}
+                locked={locked}
                 onStart={() => startFriend(character)}
-                chatLabel={text(busy ? "startingChat" : relationship ? "continueChat" : "chatNow")}
+                chatLabel={text(locked ? "friendBoxFull" : busy ? "startingChat" : relationship ? "continueChat" : "chatNow")}
                 myFriendLabel={text("myFriends")}
               />
             );
