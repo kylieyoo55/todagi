@@ -398,8 +398,65 @@ export async function migrateGuestData(input: {
   pastCharacterIds: string[];
 }): Promise<void> {
   if (!supabase) throw new Error("Supabase is not configured.");
-  const { error } = await supabase.functions.invoke("migrate-guest", { body: input });
-  if (error) throw error;
+  const { error } = await supabase.functions.invoke("migrate-guest", {
+    body: fitGuestDataToServerLimits(input),
+  });
+  if (error) throw await readableFunctionError(error);
+}
+
+/** Turns "Edge Function returned a non-2xx status code" into the server's own message. */
+export async function readableFunctionError(error: unknown): Promise<Error> {
+  if (error instanceof FunctionsHttpError) {
+    const result: unknown = await error.context.json().catch(() => null);
+    if (result && typeof result === "object" && "error" in result && typeof result.error === "string") {
+      return new Error(result.error);
+    }
+  }
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+/**
+ * migrate-guest rejects the whole transfer when anything is over its limits
+ * (more than 2 friends, a message over 1,000 characters, a memory over 3,500,
+ * more than 500 messages). Trim to those limits so the transfer goes through;
+ * the untrimmed data stays in the local guest backup.
+ */
+function fitGuestDataToServerLimits<
+  T extends {
+    relationships: Array<{
+      characterId: string;
+      status: "trial" | "confirmed";
+      startedAt: number;
+      memory: string;
+      messages: Array<{ role: "user" | "assistant"; content: string; createdAt: number }>;
+    }>;
+    pastCharacterIds: string[];
+  },
+>(input: T): T {
+  const seen = new Set<string>();
+  const relationships = [...input.relationships]
+    .sort((a, b) =>
+      a.status === b.status ? b.startedAt - a.startedAt : a.status === "confirmed" ? -1 : 1,
+    )
+    .filter((relationship) => {
+      if (seen.has(relationship.characterId)) return false;
+      seen.add(relationship.characterId);
+      return true;
+    })
+    .slice(0, 2)
+    .map((relationship) => ({
+      ...relationship,
+      memory: relationship.memory.slice(0, 3500),
+      messages: relationship.messages
+        .filter((message) => message.content.trim().length > 0 && Number.isFinite(message.createdAt))
+        .map((message) => ({ ...message, content: message.content.slice(0, 1000) }))
+        .slice(-500),
+    }));
+  return {
+    ...input,
+    relationships,
+    pastCharacterIds: input.pastCharacterIds.slice(-48),
+  };
 }
 
 export async function sendChatRequest(input: {
@@ -452,7 +509,7 @@ export async function summarizeChat(input: {
   const { data, error } = await supabase.functions.invoke("chat", {
     body: { ...input, action: "summarize" },
   });
-  if (error) throw error;
+  if (error) throw await readableFunctionError(error);
   if (!data || typeof data.memory !== "string") {
     throw new Error("The summary service returned nothing.");
   }

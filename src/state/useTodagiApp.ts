@@ -4,7 +4,7 @@ import { CHARACTERS, localizeCharacter } from "../../lib/characters";
 import { t, type TranslationKey } from "../../lib/i18n";
 import { classifySafetyMessage, SAFETY_REPLIES } from "../../lib/safety";
 import { clearGuestBackup, getGuestId, readAppData, readGuestBackup, writeAppData, writeGuestBackup } from "../../lib/storage";
-import { confirmCloudFriend, createCloudRelationship, ensureConsentAfterLogin, getIsAdmin, loadCloudData, loadEditableCharacterContent, migrateGuestData, pauseCloudTrial, resumeCloudTrial, sendChatRequest, supabase } from "../../lib/supabase";
+import { confirmCloudFriend, createCloudRelationship, ensureConsentAfterLogin, getIsAdmin, loadCloudData, loadEditableCharacterContent, migrateGuestData, pauseCloudTrial, readableFunctionError, resumeCloudTrial, sendChatRequest, supabase } from "../../lib/supabase";
 import { type AgeGroup, type AppData, type Character, DEFAULT_PREFERENCES, type Gender, type Message, type Relationship } from "../../lib/types";
 import type { ModalName, ScreenName } from "./appTypes";
 import { useAuth } from "./useAuth";
@@ -270,6 +270,11 @@ export function useTodagiApp() {
           data.ownerUserId === null &&
           (data.relationships.length > 0 || data.pastCharacterIds.length > 0);
         if (hasUnclaimedGuestData && cloud.relationships.length === 0) {
+          // Keep a local copy first: if the transfer fails, nothing is lost and
+          // the app still switches to the account's data instead of getting
+          // stuck on guest conversations the server cannot find.
+          await writeGuestBackup(data);
+          try {
           await migrateGuestData({
             guestId,
             relationships: data.relationships.map((relationship) => ({
@@ -292,6 +297,11 @@ export function useTodagiApp() {
           });
           await clearGuestBackup();
           cloud = await loadCloudData();
+          } catch (migrationError) {
+            setNotice(
+              migrationError instanceof Error ? migrationError.message : text("guestKeptLocally"),
+            );
+          }
         } else if (hasUnclaimedGuestData && cloud.relationships.length > 0) {
           await writeGuestBackup(data);
           if (pendingContinuationCharacterId) {
@@ -547,7 +557,7 @@ export function useTodagiApp() {
                 body: { relationshipId: relationship.id },
               });
               if (error) {
-                setNotice(error.message);
+                setNotice((await readableFunctionError(error)).message);
                 return;
               }
             }
@@ -673,7 +683,7 @@ export function useTodagiApp() {
           guestId,
         },
       });
-      if (error) throw error;
+      if (error) throw await readableFunctionError(error);
       updateRelationship(activeRelationship.id, (relationship) => ({
         ...relationship,
         messages: relationship.messages.map((item) =>
@@ -757,7 +767,7 @@ export function useTodagiApp() {
         const { error } = await supabase.functions.invoke("end-chat", {
           body: { relationshipId: activeRelationship.id },
         });
-        if (error) throw error;
+        if (error) throw await readableFunctionError(error);
       }
       const character = characterCatalog.find(
         (item) => item.id === activeRelationship.characterId,
