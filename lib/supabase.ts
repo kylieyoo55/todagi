@@ -10,6 +10,7 @@ import {
 import { Platform } from "react-native";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
+import type { Gender } from "./types";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -74,13 +75,14 @@ export interface EditableCharacterContent {
   bio: string;
   toneGuide: string;
   photoUrl: string | null;
+  gender: Gender;
 }
 
 export async function loadEditableCharacterContent(): Promise<EditableCharacterContent[]> {
   if (!supabase) throw new Error("Supabase is not configured.");
   const { data, error } = await supabase
     .from("characters")
-    .select("id,name,personality,bio,tone_guide,photo_url")
+    .select("id,name,personality,bio,tone_guide,photo_url,gender")
     .order("id");
   if (error) throw error;
   return data.map((character) => ({
@@ -90,6 +92,7 @@ export async function loadEditableCharacterContent(): Promise<EditableCharacterC
     bio: character.bio,
     toneGuide: character.tone_guide,
     photoUrl: character.photo_url,
+    gender: character.gender === "male" ? "male" : "female",
   }));
 }
 
@@ -124,6 +127,32 @@ export async function saveEditableCharacterContent(
   character: EditableCharacterContent,
 ): Promise<void> {
   if (!supabase) throw new Error("Supabase is not configured.");
+  const { data: currentRow, error: currentError } = await supabase
+    .from("characters")
+    .select("gender,age_group")
+    .eq("id", character.id)
+    .maybeSingle();
+  if (currentError) throw currentError;
+  if (!currentRow) {
+    throw new Error("캐릭터 기본 데이터가 없습니다. Supabase에 seed 데이터를 먼저 등록해 주세요.");
+  }
+  const genderChange: Record<string, unknown> = {};
+  if (currentRow.gender !== character.gender) {
+    // (gender, age_group, sort_order) must stay unique, so the friend goes to
+    // the end of the other gender's list, and gets that gender's voice.
+    const { data: last, error: lastError } = await supabase
+      .from("characters")
+      .select("sort_order")
+      .eq("gender", character.gender)
+      .eq("age_group", currentRow.age_group)
+      .order("sort_order", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (lastError) throw lastError;
+    genderChange.gender = character.gender;
+    genderChange.sort_order = (last?.sort_order ?? 0) + 1;
+    genderChange.voice_id = `${character.gender}-${currentRow.age_group}`;
+  }
   const { data, error } = await supabase
     .from("characters")
     .update({
@@ -132,6 +161,7 @@ export async function saveEditableCharacterContent(
       bio: character.bio,
       tone_guide: character.toneGuide,
       photo_url: character.photoUrl,
+      ...genderChange,
     })
     .eq("id", character.id)
     .select("id")

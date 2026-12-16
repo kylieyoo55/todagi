@@ -1,4 +1,5 @@
 import { Image, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ChoicePill } from "../components/ChoicePill";
 import { Pill } from "../components/Pill";
 import { useAppContext } from "../state/AppContext";
 import { styles } from "../styles";
@@ -60,6 +61,19 @@ export function CharacterEditorModal() {
             maxLength={40}
             style={styles.field}
           />
+          <Text style={styles.choiceLabel}>{text("fieldGender")}</Text>
+          <View style={styles.filterRow}>
+            <ChoicePill
+              label={text("genderMale")}
+              active={editingCharacterDraft.gender === "male"}
+              onPress={() => updateCharacterDraft(editingCharacter, "gender", "male")}
+            />
+            <ChoicePill
+              label={text("genderFemale")}
+              active={editingCharacterDraft.gender === "female"}
+              onPress={() => updateCharacterDraft(editingCharacter, "gender", "female")}
+            />
+          </View>
           <Text style={styles.choiceLabel}>{text("fieldPersonality")}</Text>
           <TextInput
             value={editingCharacterDraft.personality}

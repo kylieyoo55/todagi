@@ -5,7 +5,7 @@ import { saveEditableCharacterContent, uploadCharacterPhoto } from "../../lib/su
 import type { Character } from "../../lib/types";
 import type { CharacterDraft } from "./appTypes";
 
-/** Admin editor for a friend's name, personality, intro, speaking style and photo. */
+/** Admin editor for a friend's name, gender, personality, intro, speaking style and photo. */
 export function useCharacterEditor({
   characterCatalog,
   setCharacterCatalog,
@@ -32,13 +32,14 @@ export function useCharacterEditor({
         personality: editingCharacter.personality,
         bio: editingCharacter.bio,
         toneGuide: editingCharacter.toneGuide ?? "",
+        gender: editingCharacter.gender,
       }
     : null;
 
   function updateCharacterDraft(
     character: Character,
     field: keyof Omit<CharacterDraft, "id">,
-    value: string,
+    value: CharacterDraft[keyof Omit<CharacterDraft, "id">],
   ) {
     setCharacterDrafts((current) => {
       const existing = current[character.id] ?? {
@@ -47,6 +48,7 @@ export function useCharacterEditor({
         personality: character.personality,
         bio: character.bio,
         toneGuide: character.toneGuide ?? "",
+        gender: character.gender,
       };
       return {
         ...current,
@@ -78,6 +80,7 @@ export function useCharacterEditor({
       personality: character.personality,
       bio: character.bio,
       toneGuide: character.toneGuide ?? "",
+      gender: character.gender,
     };
     if (!draft.name.trim()) {
       setNotice(text("enterFriendName"));
@@ -114,6 +117,7 @@ export function useCharacterEditor({
             ? {
                 ...item,
                 ...saved,
+                voice: `${saved.gender}-${item.ageGroup}`,
                 photo: photoUrl ? { uri: photoUrl } : item.photo,
               }
             : item,

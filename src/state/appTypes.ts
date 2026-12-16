@@ -1,4 +1,5 @@
 import type { TranslationKey } from "../../lib/i18n";
+import type { Gender } from "../../lib/types";
 
 export type ScreenName =
   | "home"
@@ -16,6 +17,7 @@ export type CharacterDraft = {
   personality: string;
   bio: string;
   toneGuide: string;
+  gender: Gender;
 };
 export const CONSENT_KEYS: TranslationKey[] = [
   "consentAdult",

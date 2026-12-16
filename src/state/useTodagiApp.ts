@@ -188,6 +188,7 @@ export function useTodagiApp() {
               ? {
                   ...character,
                   ...content,
+                  voice: `${content.gender}-${character.ageGroup}`,
                   photo: content.photoUrl ? { uri: content.photoUrl } : character.photo,
                 }
               : character;
