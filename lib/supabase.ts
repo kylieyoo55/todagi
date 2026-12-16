@@ -189,7 +189,7 @@ export async function saveConsentToProfile(consents: boolean[]) {
   if (sessionError) throw sessionError;
   const user = sessionData.session?.user;
   if (!user) throw new Error("A signed-in account is required to save consent.");
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("profiles")
     .update({
       consent_adult: true,
@@ -198,8 +198,43 @@ export async function saveConsentToProfile(consents: boolean[]) {
       consent_medical_limit: true,
       consented_at: new Date().toISOString(),
     })
-    .eq("id", user.id);
+    .eq("id", user.id)
+    .select("id");
   if (error) throw error;
+  if (!data || data.length === 0) {
+    throw new Error("Consent could not be saved: no profile row for this account.");
+  }
+}
+
+const PENDING_CONSENT_KEY = "todagi.pendingConsent";
+
+/** Remembers that the user ticked all consent boxes before a web OAuth redirect. */
+export async function markConsentPending() {
+  await AsyncStorage.setItem(PENDING_CONSENT_KEY, "1");
+}
+
+/**
+ * Runs after every sign-in, including the return from a web OAuth redirect,
+ * where the code after signInWithProvider() never runs. Saves the consent the
+ * user gave before leaving. Returns false when the account still has none.
+ */
+export async function ensureConsentAfterLogin(userId: string): Promise<boolean> {
+  if (!supabase) return false;
+  const { data: profile, error } = await supabase
+    .from("profiles")
+    .select("consented_at")
+    .eq("id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  if (profile?.consented_at) {
+    await AsyncStorage.removeItem(PENDING_CONSENT_KEY);
+    return true;
+  }
+  const pending = await AsyncStorage.getItem(PENDING_CONSENT_KEY);
+  if (pending !== "1") return false;
+  await saveConsentToProfile([true, true, true, true]);
+  await AsyncStorage.removeItem(PENDING_CONSENT_KEY);
+  return true;
 }
 
 export async function createCloudRelationship(
@@ -213,6 +248,17 @@ export async function createCloudRelationship(
     relationship: CloudConversation;
     messages: CloudMessage[];
   }>("start-chat", { body: { characterId } });
+  if (error instanceof FunctionsHttpError) {
+    const result: unknown = await error.context.json().catch(() => null);
+    if (
+      result &&
+      typeof result === "object" &&
+      "error" in result &&
+      typeof result.error === "string"
+    ) {
+      throw new Error(result.error);
+    }
+  }
   if (error) throw error;
   if (!data?.relationship || !Array.isArray(data.messages)) {
     throw new Error("The chat service returned invalid conversation data.");

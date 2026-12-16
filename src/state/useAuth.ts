@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert } from "react-native";
 import type { TranslationKey } from "../../lib/i18n";
-import { getIsAdmin, saveConsentToProfile, signInWithProvider, supabase } from "../../lib/supabase";
+import { getIsAdmin, markConsentPending, saveConsentToProfile, signInWithProvider, supabase } from "../../lib/supabase";
 import type { ScreenName } from "./appTypes";
 
 /** Sign-in with Google, Apple or email, the consent checkboxes and password reset. */
@@ -34,6 +34,9 @@ export function useAuth({
     }
     setBusy(true);
     try {
+      // On web the page leaves for the provider and the lines below never run,
+      // so remember the consent and save it when the user comes back.
+      await markConsentPending();
       const session = await signInWithProvider(provider);
       if (session?.user) {
         await saveConsentToProfile(consents);

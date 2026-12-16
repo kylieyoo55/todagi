@@ -4,7 +4,7 @@ import { CHARACTERS, localizeCharacter } from "../../lib/characters";
 import { t, type TranslationKey } from "../../lib/i18n";
 import { classifySafetyMessage, SAFETY_REPLIES } from "../../lib/safety";
 import { clearGuestBackup, getGuestId, readAppData, readGuestBackup, writeAppData, writeGuestBackup } from "../../lib/storage";
-import { confirmCloudFriend, createCloudRelationship, getIsAdmin, loadCloudData, loadEditableCharacterContent, migrateGuestData, pauseCloudTrial, resumeCloudTrial, sendChatRequest, supabase } from "../../lib/supabase";
+import { confirmCloudFriend, createCloudRelationship, ensureConsentAfterLogin, getIsAdmin, loadCloudData, loadEditableCharacterContent, migrateGuestData, pauseCloudTrial, resumeCloudTrial, sendChatRequest, supabase } from "../../lib/supabase";
 import { type AgeGroup, type AppData, type Character, DEFAULT_PREFERENCES, type Gender, type Message, type Relationship } from "../../lib/types";
 import type { ModalName, ScreenName } from "./appTypes";
 import { useAuth } from "./useAuth";
@@ -241,6 +241,16 @@ export function useTodagiApp() {
           .catch((error: unknown) =>
             setNotice(error instanceof Error ? error.message : text("error")),
           );
+        // Defer: Supabase must not be called inside the auth callback itself.
+        setTimeout(() => {
+          void ensureConsentAfterLogin(user.id)
+            .then((hasConsent) => {
+              if (!hasConsent) setScreen("auth");
+            })
+            .catch((error: unknown) =>
+              setNotice(error instanceof Error ? error.message : text("error")),
+            );
+        }, 0);
       },
     );
     return () => {
