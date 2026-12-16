@@ -15,6 +15,9 @@ import { useVoice } from "./useVoice";
  * All of Todagi's app state, side effects and actions. Screens read these
  * through useAppContext() instead of receiving dozens of props.
  */
+/** How long the friend appears to be typing before a reply shows up. */
+const TYPING_DELAY_MS = 4000;
+
 export function useTodagiApp() {
   const { width } = useWindowDimensions();
   const wide = width >= 1024;
@@ -337,7 +340,7 @@ export function useTodagiApp() {
   }, [activeRelationship?.id, screen]);
 
   useEffect(() => {
-    if (screen === "chat" && activeRelationship && !busy) {
+    if (screen === "chat" && activeRelationship) {
       const timer = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
       return () => clearTimeout(timer);
     }
@@ -691,57 +694,55 @@ export function useTodagiApp() {
     }
 
     const safety = classifySafetyMessage(content);
+    const relationshipId = activeRelationship.id;
+    const character = activeCharacter;
+    const history = activeRelationship.messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+    }));
     setDraft("");
     setBusy(true);
-    if (safety === "crisis") {
-      const now = Date.now();
-      addLocalMessage(activeRelationship.id, [
-        { id: `m-${now}`, role: "user", content, createdAt: now },
-        {
-          id: `m-${now + 1}`,
-          role: "assistant",
-          content: SAFETY_REPLIES[lang].crisis,
-          createdAt: now + 1,
-        },
-      ]);
-      setBusy(false);
-      return;
-    }
 
-    if (safety === "sexual" || safety === "harmful") {
-      const reply = SAFETY_REPLIES[lang][safety];
-      const now = Date.now();
-      addLocalMessage(activeRelationship.id, [
-        { id: `m-${now}`, role: "user", content, createdAt: now },
-        { id: `m-${now + 1}`, role: "assistant", content: reply, createdAt: now + 1 },
+    // Show the user's message right away; the friend "types" for a few
+    // seconds before the reply appears, so it never feels instant.
+    const sentAt = Date.now();
+    const userMessageId = `m-${sentAt}`;
+    addLocalMessage(relationshipId, [{ id: userMessageId, role: "user", content, createdAt: sentAt }]);
+    const waitForTyping = () =>
+      new Promise((resolve) => setTimeout(resolve, Math.max(0, TYPING_DELAY_MS - (Date.now() - sentAt))));
+    const addReply = (reply: string) => {
+      const replyId = `m-${Date.now()}-a`;
+      addLocalMessage(relationshipId, [
+        { id: replyId, role: "assistant", content: reply, createdAt: Date.now() },
       ]);
-      setBusy(false);
-      return;
-    }
+      return replyId;
+    };
 
     try {
-      const reply = await sendChatRequest({
-        relationshipId: activeRelationship.id,
-        characterId: activeCharacter.id,
-        content,
-        guestId,
-        nickname: data.preferences.nickname,
-        language: lang,
-        memory: activeRelationship.memory,
-        history: activeRelationship.messages.map((message) => ({
-          role: message.role,
-          content: message.content,
-        })),
-      });
-      const now = Date.now();
-      addLocalMessage(activeRelationship.id, [
-        { id: `m-${now}`, role: "user", content, createdAt: now },
-        { id: `m-${now + 1}`, role: "assistant", content: reply, createdAt: now + 1 },
-      ]);
-      if (data.preferences.autoVoice) {
-        void speakReply(`m-${now + 1}`, reply, activeCharacter);
+      let reply: string;
+      if (safety === "crisis" || safety === "sexual" || safety === "harmful") {
+        reply = SAFETY_REPLIES[lang][safety];
+      } else {
+        reply = await sendChatRequest({
+          relationshipId,
+          characterId: character.id,
+          content,
+          guestId,
+          nickname: data.preferences.nickname,
+          language: lang,
+          memory: activeRelationship.memory,
+          history,
+        });
       }
+      await waitForTyping();
+      const replyId = addReply(reply);
+      if (data.preferences.autoVoice) void speakReply(replyId, reply, character);
     } catch (error) {
+      // Take the message back out so the user can try again.
+      updateRelationship(relationshipId, (item) => ({
+        ...item,
+        messages: item.messages.filter((message) => message.id !== userMessageId),
+      }));
       setDraft((current) => current || content);
       const message = error instanceof Error ? error.message : text("error");
       if (message.includes("friend_limit_reached")) {

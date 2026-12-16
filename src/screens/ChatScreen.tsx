@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { colors } from "../../lib/theme";
 import { EmptyState } from "../components/EmptyState";
+import { TypingDots } from "../components/TypingDots";
 import { useAppContext } from "../state/AppContext";
 import { ListenIcon } from "../components/icons/ListenIcon";
 import { MicIcon } from "../components/icons/MicIcon";
@@ -148,9 +149,7 @@ export function ChatScreen() {
           <View style={[styles.messageRow, styles.assistantMessageRow]}>
             <Image source={activeCharacter.photo} style={styles.messageAvatar} />
             <View style={[styles.messageBubble, styles.assistantBubble, styles.typingBubble]}>
-              <View style={[styles.typingDot, { opacity: 0.4 }]} />
-              <View style={[styles.typingDot, { opacity: 0.7 }]} />
-              <View style={styles.typingDot} />
+              <TypingDots />
             </View>
           </View>
         ) : null}
