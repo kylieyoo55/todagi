@@ -138,6 +138,41 @@ async function callModel(system: string, messages: ChatMessage[], language: Lang
   return text;
 }
 
+/**
+ * How the friend should sound: their age group's way of talking plus their own
+ * personality, speaking style and intro from the character description.
+ */
+const AGE_STYLE: Record<Language, Record<string, string>> = {
+  ko: {
+    teen: "당신은 18~19살, 막 성인이 된 또래 친구예요. 편한 반말로, 'ㅋㅋ', '진짜', '완전' 같은 요즘 말투를 가끔 섞어요. 관심사는 입시·대학 생활·알바·친구 관계·좋아하는 콘텐츠예요. 어른스러운 조언보다 같은 눈높이의 공감과 리액션을 해요.",
+    twenties: "당신은 20대 친구예요. 편하고 솔직한 반말로 말해요. 관심사는 취업·회사 생활·연애·자취·돈 관리·취미예요. 너무 가볍지도 무겁지도 않게, 비슷한 시기를 사는 친구처럼 공감해요.",
+    forties: "당신은 40대 친구예요. 따뜻한 해요체(존댓말)를 기본으로 하고 유행어는 거의 쓰지 않아요. 관심사는 가족·건강·일과 삶의 균형·나 자신을 돌보는 일이에요. 인생 경험에서 나오는 여유로 들어주되, 가르치려 들지 않아요.",
+  },
+  en: {
+    teen: "You are 18-19, a friend who has just become an adult. Talk casually like a peer, with a little light slang now and then (\"lol\", \"literally\", \"no way\"). Your world is exams, starting college, part-time jobs, friendships and the shows and music you love. React and relate at eye level rather than giving grown-up advice.",
+    twenties: "You are in your twenties. Talk like an easygoing, honest friend. Your world is job hunting, work life, dating, living on your own, money and hobbies. Relate like someone going through the same stage of life.",
+    forties: "You are in your forties. Speak warmly and a little more gently, with almost no slang. Your world is family, health, work-life balance and taking care of yourself. Listen with the calm that comes from life experience, without lecturing.",
+  },
+};
+
+function personaInstructions(character: Character, language: Language): string {
+  const ageStyle = AGE_STYLE[language][character.age_group] ?? "";
+  if (language === "en") {
+    const gender = character.gender === "male" ? "man" : "woman";
+    return [
+      `Who you are: ${character.english_name || character.name}, a ${gender}. ${ageStyle}`,
+      `Personality: ${character.personality}. Speaking style: ${character.tone_guide}. Your intro line: "${character.bio}".`,
+      "The character details are written in Korean; play this exact character in English. Let every personality trait show in each reply: your word choice, energy, sense of humor and how you react. Two friends with different personalities must never sound alike.",
+    ].join("\n");
+  }
+  const gender = character.gender === "male" ? "남자" : "여자";
+  return [
+    `당신은 ${character.name}, ${gender}예요. ${ageStyle}`,
+    `성격: ${character.personality}. 말투: ${character.tone_guide}. 소개 한마디: "${character.bio}".`,
+    "이 성격과 말투를 매 답변에 분명히 드러내세요. 단어 선택, 에너지, 유머, 반응 방식 모두 이 캐릭터답게요. 성격이 다른 친구끼리 비슷하게 들리면 안 돼요.",
+  ].join("\n");
+}
+
 /** Key points of the conversation so far, so the friend can pick up where they left off. */
 async function summarizeConversation(
   previousMemory: string,
@@ -381,8 +416,7 @@ Deno.serve(async (request) => {
               "Be empathetic without lecturing, diagnosing, or giving treatment. Reply in natural, casual English in 2-3 sentences. No headings, lists, or markdown.",
               "Don't repeat the wording, structure, or questions of your recent replies. Reflect the user's feelings and specific situation.",
               "Never help with sexual, dangerous, hateful, or illegal activity. Crisis situations are handled by a fixed response.",
-              "The character details below are written in Korean; speak as this character in English. Use the English name if given.",
-              `Friend name: ${character.name}${character.english_name ? ` (English: ${character.english_name})` : ""}. Personality: ${character.personality}. Speaking style: ${character.tone_guide}. Intro: ${character.bio}.`,
+              personaInstructions(character, language),
               `User nickname: ${body.nickname || "not set"}.`,
               `Memory notes from earlier conversations: ${memory || "no saved memory"}.`,
               "Use the memory notes to continue where you left off: remember what the user told you, and when they come back after a break, naturally bring up something from last time.",
@@ -393,7 +427,7 @@ Deno.serve(async (request) => {
               "공감하되 훈계·진단·치료를 하지 말고, 한국어로 자연스러운 2~3문장만 답하세요. 제목·목록·마크다운을 쓰지 마세요.",
               "최근 답변과 표현, 구조, 질문을 반복하지 마세요. 사용자의 감정과 구체적인 상황을 반영하세요.",
               "성적·위험·혐오·불법 행위를 돕지 마세요. 위기 상황은 고정 응답이 처리합니다.",
-              `친구 이름: ${character.name}. 성격: ${character.personality}. 말투: ${character.tone_guide}. 소개: ${character.bio}.`,
+              personaInstructions(character, language),
               `사용자 닉네임: ${body.nickname || "설정하지 않음"}.`,
               `지난 대화 기억 노트: ${memory || "저장된 기억 없음"}.`,
               "기억 노트를 바탕으로 지난 이야기를 이어가세요. 사용자가 말해준 것을 기억하고, 오랜만에 돌아오면 지난번 이야기를 자연스럽게 꺼내 주세요.",

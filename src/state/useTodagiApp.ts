@@ -1,14 +1,15 @@
-import { type AudioPlayer, createAudioPlayer, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from "expo-audio";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AppState, Platform, type ScrollViewInstance, useWindowDimensions } from "react-native";
+import { Alert, type ScrollViewInstance, useWindowDimensions } from "react-native";
 import { CHARACTERS, localizeCharacter } from "../../lib/characters";
 import { t, type TranslationKey } from "../../lib/i18n";
 import { classifySafetyMessage, SAFETY_REPLIES } from "../../lib/safety";
 import { clearGuestBackup, getGuestId, readAppData, readGuestBackup, writeAppData, writeGuestBackup } from "../../lib/storage";
-import { confirmCloudFriend, createCloudRelationship, getIsAdmin, getReplyAudioSource, loadCloudData, loadEditableCharacterContent, migrateGuestData, pauseCloudTrial, resumeCloudTrial, saveConsentToProfile, saveEditableCharacterContent, sendChatRequest, signInWithProvider, summarizeChat, supabase, uploadCharacterPhoto } from "../../lib/supabase";
+import { confirmCloudFriend, createCloudRelationship, getIsAdmin, loadCloudData, loadEditableCharacterContent, migrateGuestData, pauseCloudTrial, resumeCloudTrial, saveConsentToProfile, saveEditableCharacterContent, sendChatRequest, signInWithProvider, supabase, uploadCharacterPhoto } from "../../lib/supabase";
 import { type AgeGroup, type AppData, type Character, DEFAULT_PREFERENCES, type Gender, type Message, type Relationship } from "../../lib/types";
 import type { CharacterDraft, ModalName, ScreenName } from "./appTypes";
+import { useConversationMemory } from "./useConversationMemory";
+import { useVoice } from "./useVoice";
 
 /**
  * All of Todagi's app state, side effects and actions. Screens read these
@@ -43,8 +44,6 @@ export function useTodagiApp() {
   const [pendingContinuationCharacterId, setPendingContinuationCharacterId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [recordingVoice, setRecordingVoice] = useState(false);
-  const [transcribingVoice, setTranscribingVoice] = useState(false);
   const [draft, setDraft] = useState("");
   const [tick, setTick] = useState(Date.now());
   const [authUser, setAuthUser] = useState<{ id: string; email?: string } | null>(null);
@@ -57,97 +56,13 @@ export function useTodagiApp() {
   const [reportMessageId, setReportMessageId] = useState<string | null>(null);
   const [guestId, setGuestId] = useState("");
   const scrollRef = useRef<ScrollViewInstance | null>(null);
-  const voiceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const playerRef = useRef<AudioPlayer | null>(null);
-  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [gateStep, setGateStep] = useState<0 | 1 | 2>(0);
 
   const lang = data.preferences.language;
-
-  // ── Conversation memory ──────────────────────────────────────────────
-  // When a conversation ends (leaving the chat, switching friends, or the
-  // app going to the background) the key points are summarized and saved
-  // as the friend's memory, so the next conversation can pick up from there.
-  const dataRef = useRef(data);
-  dataRef.current = data;
-  const langRef = useRef(lang);
-  langRef.current = lang;
-  const guestIdRef = useRef(guestId);
-  guestIdRef.current = guestId;
-  const chatStartCountRef = useRef(new Map<string, number>());
-  const summarizingRef = useRef(new Set<string>());
-  const openChatRef = useRef<string | null>(null);
-
-  async function saveConversationMemory(relationshipId: string) {
-    const relationship = dataRef.current.relationships.find((item) => item.id === relationshipId);
-    if (!relationship || summarizingRef.current.has(relationshipId)) return;
-    const count = relationship.messages.length;
-    const covered = Math.max(
-      chatStartCountRef.current.get(relationshipId) ?? 0,
-      relationship.memoryMessageCount ?? 0,
-    );
-    const newMessages = relationship.messages.slice(covered);
-    if (!newMessages.some((message) => message.role === "user")) return;
-    summarizingRef.current.add(relationshipId);
-    try {
-      const memory = await summarizeChat({
-        relationshipId,
-        characterId: relationship.characterId,
-        guestId: guestIdRef.current,
-        language: langRef.current,
-        memory: relationship.memory,
-        history: relationship.messages.slice(-40).map((message) => ({
-          role: message.role,
-          content: message.content,
-        })),
-      });
-      chatStartCountRef.current.set(relationshipId, count);
-      updateRelationship(relationshipId, (item) => ({ ...item, memory, memoryMessageCount: count }));
-    } catch (error) {
-      console.warn("Could not save the conversation summary", error);
-    } finally {
-      summarizingRef.current.delete(relationshipId);
-    }
-  }
-
-  // Leaving the chat screen or switching friends ends that conversation.
-  useEffect(() => {
-    const nowOpen = screen === "chat" ? activeRelationshipId : null;
-    const wasOpen = openChatRef.current;
-    if (wasOpen && wasOpen !== nowOpen) void saveConversationMemory(wasOpen);
-    if (nowOpen && nowOpen !== wasOpen) {
-      const relationship = dataRef.current.relationships.find((item) => item.id === nowOpen);
-      if (relationship && !chatStartCountRef.current.has(nowOpen)) {
-        chatStartCountRef.current.set(nowOpen, relationship.messages.length);
-      }
-    }
-    openChatRef.current = nowOpen;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen, activeRelationshipId]);
-
-  // Closing the app or tab also ends the conversation.
-  useEffect(() => {
-    const onHide = () => {
-      if (openChatRef.current) void saveConversationMemory(openChatRef.current);
-    };
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active") onHide();
-    });
-    const doc = Platform.OS === "web" && typeof document !== "undefined" ? document : null;
-    const onVisibility = () => {
-      if (doc?.visibilityState === "hidden") onHide();
-    };
-    doc?.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      subscription.remove();
-      doc?.removeEventListener("visibilitychange", onVisibility);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const activeRelationship =
     data.relationships.find((relationship) => relationship.id === activeRelationshipId) ??
     null;
+
   // Characters as shown to the user, in the chosen language.
   const displayCharacterCatalog = useMemo(
     () => characterCatalog.map((character) => localizeCharacter(character, lang)),
@@ -194,7 +109,33 @@ export function useTodagiApp() {
     !isAdmin &&
     remainingSeconds === 0;
 
+
   const text = (key: TranslationKey) => t(lang, key);
+
+  const {
+    recordingVoice,
+    transcribingVoice,
+    speakingMessageId,
+    toggleVoiceInput,
+    speakReply,
+    stopSpeaking,
+  } = useVoice({
+    screen,
+    guestId,
+    lang,
+    text,
+    setNotice,
+    setDraft,
+    canStartRecording: () => !busy && !trialExpired,
+  });
+  useConversationMemory({
+    data,
+    lang,
+    guestId,
+    screen,
+    activeRelationshipId,
+    updateRelationship,
+  });
 
   function showFriendLimit() {
     setModal(null);
@@ -394,23 +335,6 @@ export function useTodagiApp() {
     const timer = setInterval(() => setTick(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [activeRelationship?.id, screen]);
-
-  useEffect(() => {
-    if (screen !== "chat") stopSpeaking();
-  }, [screen]);
-
-  useEffect(() => {
-    if (screen === "chat" || !recorder.isRecording) return;
-    if (voiceTimerRef.current) clearTimeout(voiceTimerRef.current);
-    voiceTimerRef.current = null;
-    setRecordingVoice(false);
-    void recorder
-      .stop()
-      .then(() => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }))
-      .catch((error: unknown) =>
-        setNotice(error instanceof Error ? error.message : text("error")),
-      );
-  }, [recorder, screen]);
 
   useEffect(() => {
     if (screen === "chat" && activeRelationship && !busy) {
@@ -756,115 +680,6 @@ export function useTodagiApp() {
     }));
   }
 
-  async function finishVoiceRecording() {
-    if (!recorder.isRecording) return;
-    if (voiceTimerRef.current) clearTimeout(voiceTimerRef.current);
-    voiceTimerRef.current = null;
-    setRecordingVoice(false);
-    setTranscribingVoice(true);
-    try {
-      await recorder.stop();
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
-      if (!supabase) throw new Error(text("voiceNotConfigured"));
-      const uri = recorder.uri;
-      if (!uri) throw new Error(text("recordingMissing"));
-      const formData = new FormData();
-      if (Platform.OS === "web") {
-        const audioResponse = await fetch(uri);
-        if (!audioResponse.ok) throw new Error(text("recordingReadFailed"));
-        const audio = await audioResponse.blob();
-        if (audio.size === 0) throw new Error(text("recordingEmpty"));
-        formData.append("audio", audio, "recording.webm");
-      } else {
-        // React Native's FormData uploads local files from a { uri, name, type } object.
-        formData.append("audio", {
-          uri,
-          name: "recording.m4a",
-          type: "audio/m4a",
-        } as unknown as Blob);
-      }
-      formData.append("guestId", guestId);
-      formData.append("language", lang);
-      const { data: result, error } = await supabase.functions.invoke<{ text?: string }>(
-        "voice-stt",
-        { body: formData },
-      );
-      if (error) throw error;
-      if (typeof result?.text !== "string" || !result.text.trim()) {
-        throw new Error(text("transcribeFailed"));
-      }
-      setDraft((current) =>
-        `${current}${current.trim() ? " " : ""}${result.text}`.slice(0, 1000),
-      );
-      setNotice(text("voiceTranscribed"));
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : text("error"));
-    } finally {
-      setTranscribingVoice(false);
-    }
-  }
-
-  async function toggleVoiceInput() {
-    if (recorder.isRecording) {
-      await finishVoiceRecording();
-      return;
-    }
-    if (busy || trialExpired || transcribingVoice) return;
-    if (!supabase) {
-      setNotice(text("voiceNotConfigured"));
-      return;
-    }
-    try {
-      const permission = await requestRecordingPermissionsAsync();
-      if (!permission.granted) {
-        setNotice(text("microphonePermissionDenied"));
-        return;
-      }
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      await recorder.prepareToRecordAsync();
-      recorder.record();
-      setRecordingVoice(true);
-      voiceTimerRef.current = setTimeout(() => {
-        void finishVoiceRecording();
-      }, 30_000);
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : text("error"));
-    }
-  }
-
-  function stopSpeaking() {
-    playerRef.current?.remove();
-    playerRef.current = null;
-    setSpeakingMessageId(null);
-  }
-
-  async function speakReply(messageId: string, content: string, character: Character) {
-    // Tapping the message that is playing stops it.
-    if (speakingMessageId === messageId) {
-      stopSpeaking();
-      return;
-    }
-    stopSpeaking();
-    setSpeakingMessageId(messageId);
-    try {
-      const source = await getReplyAudioSource({
-        text: content,
-        voiceId: character.voice,
-        guestId,
-      });
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
-      const player = createAudioPlayer(source);
-      playerRef.current = player;
-      player.addListener("playbackStatusUpdate", (status) => {
-        if (status.didJustFinish && playerRef.current === player) stopSpeaking();
-      });
-      player.play();
-    } catch (error) {
-      stopSpeaking();
-      setNotice(error instanceof Error ? error.message : text("error"));
-    }
-  }
-
   async function sendMessage() {
     if (!activeRelationship || !activeCharacter || busy || recordingVoice || transcribingVoice) return;
     const content = draft.trim();
@@ -1186,9 +1001,7 @@ export function useTodagiApp() {
     busy,
     setBusy,
     recordingVoice,
-    setRecordingVoice,
     transcribingVoice,
-    setTranscribingVoice,
     draft,
     setDraft,
     tick,
@@ -1212,11 +1025,7 @@ export function useTodagiApp() {
     guestId,
     setGuestId,
     scrollRef,
-    voiceTimerRef,
-    recorder,
-    playerRef,
     speakingMessageId,
-    setSpeakingMessageId,
     gateStep,
     setGateStep,
     lang,
@@ -1241,7 +1050,6 @@ export function useTodagiApp() {
     leaveChat,
     leaveFriend,
     addLocalMessage,
-    finishVoiceRecording,
     toggleVoiceInput,
     stopSpeaking,
     speakReply,

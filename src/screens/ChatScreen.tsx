@@ -35,6 +35,8 @@ export function ChatScreen() {
     speakReply,
     sendMessage,
   } = useAppContext();
+  // Hooks must run before any early return.
+  const [showMemory, setShowMemory] = useState(false);
   if (!activeRelationship || !activeCharacter) {
     return (
       <EmptyState
@@ -45,7 +47,6 @@ export function ChatScreen() {
       />
     );
   }
-  const [showMemory, setShowMemory] = useState(false);
   const sendDisabled = !draft.trim() || busy || trialExpired || recordingVoice || transcribingVoice;
   const timeLabel = (ms: number) =>
     new Date(ms).toLocaleTimeString(lang === "en" ? "en-US" : "ko-KR", { hour: "numeric", minute: "2-digit" });

@@ -6,14 +6,14 @@ export function Pill({
   onPress,
   variant = "primary",
   compact = false,
-inline = false,
+  inline = false,
   disabled = false,
 }: {
   label: string;
   onPress: () => void;
   variant?: "primary" | "outline" | "light" | "danger" | "continuing";
   compact?: boolean;
-inline?: boolean;
+  inline?: boolean;
   disabled?: boolean;
 }) {
   return (
