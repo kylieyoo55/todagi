@@ -167,6 +167,8 @@ const words = {
     deleteAccount: "회원 탈퇴",
     deleteAccountBody: "계정과 대화 데이터가 삭제돼요. Supabase 계정 삭제 기능을 연결한 뒤 사용할 수 있어요.",
     brandName: "토다기",
+    memoryChip: "💭 지난 대화를 기억하고 있어요",
+    memoryChipHide: "접기",
   },
   en: {
     findFriends: "Find friends",
@@ -334,6 +336,8 @@ const words = {
     deleteAccount: "Delete account",
     deleteAccountBody: "Your account and chats will be deleted. This works once account deletion is connected in Supabase.",
     brandName: "Todagi",
+    memoryChip: "💭 Remembers your last chat",
+    memoryChipHide: "Hide",
   },
 } as const;
 

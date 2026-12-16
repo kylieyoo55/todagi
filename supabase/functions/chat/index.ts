@@ -17,6 +17,7 @@ type ChatRequest = {
   memory?: string;
   nickname?: string;
   language?: "ko" | "en";
+  action?: "chat" | "summarize";
 };
 
 type Character = {
@@ -137,6 +138,37 @@ async function callModel(system: string, messages: ChatMessage[], language: Lang
   return text;
 }
 
+/** Key points of the conversation so far, so the friend can pick up where they left off. */
+async function summarizeConversation(
+  previousMemory: string,
+  messages: ChatMessage[],
+  language: Language,
+): Promise<string> {
+  const summary = await callModel(
+    language === "en"
+      ? [
+          "You keep a friend's memory notes about a user, so the next conversation can continue naturally.",
+          "Merge the previous notes with the new conversation and write the key points as short bullet lines starting with \"- \", in English, under 900 characters in total.",
+          "Cover: how the user likes to be called and basic profile; what is happening in their life now; worries and feelings; things they enjoy; promises or plans; what we talked about last and a good question to pick up with next time.",
+          "Keep older facts that still matter, drop ones that are out of date, and never add anything the user did not say. Output only the bullet lines.",
+        ].join(" ")
+      : [
+          "당신은 사용자의 친구가 다음 대화를 자연스럽게 이어갈 수 있도록 기억 노트를 정리합니다.",
+          "이전 기억 노트와 새 대화를 합쳐, 핵심만 \"- \"로 시작하는 짧은 줄로 한국어 900자 이내로 쓰세요.",
+          "포함할 것: 사용자 호칭과 기본 정보, 요즘 상황, 고민과 감정, 좋아하는 것, 약속이나 계획, 마지막에 나눈 이야기와 다음에 이어서 물어볼 것.",
+          "여전히 중요한 예전 사실은 남기고 지난 내용은 빼며, 사용자가 말하지 않은 내용은 추측하지 마세요. 요점 줄만 출력하세요.",
+        ].join(" "),
+    [
+      {
+        role: "user",
+        content: JSON.stringify({ previousMemory, recentMessages: messages.slice(-40) }),
+      },
+    ],
+    language,
+  );
+  return summary.slice(0, 3500);
+}
+
 async function updateMemory(
   admin: ReturnType<typeof createClient>,
   relationshipId: string,
@@ -145,20 +177,10 @@ async function updateMemory(
   language: Language,
 ) {
   try {
-    const updatedMemory = await callModel(
-      language === "en"
-        ? "Summarize, in English and under 600 characters, only the facts needed for the next conversation with this user: their profile and how they like to be addressed, current situation and worries, emotional patterns and personality, and what to ask about next. Do not guess anything not in the conversation. Output only the summary."
-        : "사용자 대화의 다음 만남에 필요한 사실만 한국어 600자 이내로 요약하세요. 프로필/호칭, 현재 상황과 고민, 감정 흐름과 성향, 다음에 물어볼 내용을 포함하되 대화에 없는 사실은 추측하지 마세요. 요약만 출력하세요.",
-      [
-        {
-          role: "user",
-          content: JSON.stringify({ previousMemory, recentMessages: messages.slice(-20) }),
-        },
-      ],
-    );
+    const updatedMemory = await summarizeConversation(previousMemory, messages, language);
     const { error } = await admin
       .from("relationships")
-      .update({ memory_note: updatedMemory.slice(0, 3500) })
+      .update({ memory_note: updatedMemory })
       .eq("id", relationshipId);
     if (error) console.error("Memory update failed", error.message);
   } catch (error) {
@@ -187,6 +209,8 @@ Deno.serve(async (request) => {
   } catch {
     return jsonResponse({ error: "Invalid JSON request." }, 400);
   }
+  if (body.action === "summarize") return await handleSummarize(body, request, supabaseUrl, serviceRoleKey);
+
   const content = typeof body.content === "string" ? body.content.trim() : "";
   if (!content || content.length > 1000) {
     return jsonResponse({ error: "Message must be between 1 and 1000 characters." }, 400);
@@ -360,7 +384,8 @@ Deno.serve(async (request) => {
               "The character details below are written in Korean; speak as this character in English. Use the English name if given.",
               `Friend name: ${character.name}${character.english_name ? ` (English: ${character.english_name})` : ""}. Personality: ${character.personality}. Speaking style: ${character.tone_guide}. Intro: ${character.bio}.`,
               `User nickname: ${body.nickname || "not set"}.`,
-              `Memory notes: ${memory || "no saved memory"}.`,
+              `Memory notes from earlier conversations: ${memory || "no saved memory"}.`,
+              "Use the memory notes to continue where you left off: remember what the user told you, and when they come back after a break, naturally bring up something from last time.",
               `Your recent replies (do not repeat): ${JSON.stringify(recentAiReplies)}.`,
             ].join("\n")
           : [
@@ -370,7 +395,8 @@ Deno.serve(async (request) => {
               "성적·위험·혐오·불법 행위를 돕지 마세요. 위기 상황은 고정 응답이 처리합니다.",
               `친구 이름: ${character.name}. 성격: ${character.personality}. 말투: ${character.tone_guide}. 소개: ${character.bio}.`,
               `사용자 닉네임: ${body.nickname || "설정하지 않음"}.`,
-              `기억 노트: ${memory || "저장된 기억 없음"}.`,
+              `지난 대화 기억 노트: ${memory || "저장된 기억 없음"}.`,
+              "기억 노트를 바탕으로 지난 이야기를 이어가세요. 사용자가 말해준 것을 기억하고, 오랜만에 돌아오면 지난번 이야기를 자연스럽게 꺼내 주세요.",
               `최근 AI 답변(반복 금지): ${JSON.stringify(recentAiReplies)}.`,
             ].join("\n");
       reply = await callModel(system, history, language);
@@ -420,3 +446,64 @@ Deno.serve(async (request) => {
 
   return jsonResponse({ reply });
 });
+
+/**
+ * End-of-conversation summary: saves the key points as the friend's memory
+ * (signed-in users) and returns them so the app can keep them (guests too).
+ */
+async function handleSummarize(
+  body: ChatRequest,
+  request: Request,
+  supabaseUrl: string,
+  serviceRoleKey: string,
+): Promise<Response> {
+  const language: Language = body.language === "en" ? "en" : "ko";
+  if (!body.relationshipId) return jsonResponse({ error: "A relationship is required." }, 400);
+  const admin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
+  const bearer = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
+  const { data: authData } = bearer ? await admin.auth.getUser(bearer) : { data: { user: null } };
+  const user = authData?.user ?? null;
+
+  let history = safeHistory(body.history);
+  let previousMemory = typeof body.memory === "string" ? body.memory.slice(0, 3500) : "";
+
+  if (user) {
+    const { data: relationship, error } = await admin
+      .from("relationships")
+      .select("id,memory_note")
+      .eq("id", body.relationshipId)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (error) return jsonResponse({ error: "Could not load this conversation." }, 500);
+    if (!relationship) return jsonResponse({ error: "Conversation not found." }, 404);
+    previousMemory = relationship.memory_note;
+    const { data: rows, error: messagesError } = await admin
+      .from("messages")
+      .select("role,content")
+      .eq("relationship_id", relationship.id)
+      .order("created_at", { ascending: false })
+      .limit(40);
+    if (messagesError) return jsonResponse({ error: "Could not load messages." }, 500);
+    history = safeHistory((rows ?? []).reverse());
+  }
+  if (!history.some((message) => message.role === "user")) {
+    return jsonResponse({ memory: previousMemory });
+  }
+
+  let memory: string;
+  try {
+    memory = await summarizeConversation(previousMemory, history, language);
+  } catch (error) {
+    console.error("Summary failed", error instanceof Error ? error.message : "unknown error");
+    return jsonResponse({ error: "Could not summarize the conversation." }, 502);
+  }
+  if (user) {
+    const { error } = await admin
+      .from("relationships")
+      .update({ memory_note: memory })
+      .eq("id", body.relationshipId)
+      .eq("user_id", user.id);
+    if (error) console.error("Memory save failed", error.message);
+  }
+  return jsonResponse({ memory });
+}

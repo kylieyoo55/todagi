@@ -35,6 +35,8 @@ export interface Relationship {
   trialActiveSince?: number | null;
   messages: Message[];
   memory: string;
+  /** How many messages the saved memory already covers. */
+  memoryMessageCount?: number;
 }
 
 export interface Preferences {

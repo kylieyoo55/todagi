@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { colors } from "../../lib/theme";
 import { EmptyState } from "../components/EmptyState";
@@ -44,6 +45,7 @@ export function ChatScreen() {
       />
     );
   }
+  const [showMemory, setShowMemory] = useState(false);
   const sendDisabled = !draft.trim() || busy || trialExpired || recordingVoice || transcribingVoice;
   const timeLabel = (ms: number) =>
     new Date(ms).toLocaleTimeString(lang === "en" ? "en-US" : "ko-KR", { hour: "numeric", minute: "2-digit" });
@@ -85,6 +87,14 @@ export function ChatScreen() {
         <View style={styles.aiBanner}>
           <Text style={styles.aiBannerText}>{text("aiNotice")}</Text>
         </View>
+        {activeRelationship.memory ? (
+          <Pressable onPress={() => setShowMemory((value) => !value)} style={styles.memoryCard}>
+            <Text style={styles.memoryCardTitle}>
+              {showMemory ? text("memoryChipHide") : text("memoryChip")}
+            </Text>
+            {showMemory ? <Text style={styles.memoryCardBody}>{activeRelationship.memory}</Text> : null}
+          </Pressable>
+        ) : null}
         {activeRelationship.messages.map((message) => {
           const mine = message.role === "user";
           return (

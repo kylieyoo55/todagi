@@ -361,6 +361,29 @@ export async function sendChatRequest(input: {
 }
 
 /**
+ * Asks the server to sum up the conversation's key points. Signed-in users'
+ * notes are saved on the server; the returned text is kept locally as well.
+ */
+export async function summarizeChat(input: {
+  relationshipId: string;
+  characterId: string;
+  guestId: string;
+  language: "ko" | "en";
+  memory: string;
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+}): Promise<string> {
+  if (!supabase) throw new Error("Supabase is not configured.");
+  const { data, error } = await supabase.functions.invoke("chat", {
+    body: { ...input, action: "summarize" },
+  });
+  if (error) throw error;
+  if (!data || typeof data.memory !== "string") {
+    throw new Error("The summary service returned nothing.");
+  }
+  return data.memory;
+}
+
+/**
  * Returns an audio source for the ElevenLabs voice of a reply, ready for
  * expo-audio's createAudioPlayer. Web gets a blob URL (POST); native streams
  * the function URL directly with auth headers (GET).

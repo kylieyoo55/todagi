@@ -1,12 +1,12 @@
 import { type AudioPlayer, createAudioPlayer, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from "expo-audio";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Platform, type ScrollViewInstance, useWindowDimensions } from "react-native";
+import { Alert, AppState, Platform, type ScrollViewInstance, useWindowDimensions } from "react-native";
 import { CHARACTERS, localizeCharacter } from "../../lib/characters";
 import { t, type TranslationKey } from "../../lib/i18n";
 import { classifySafetyMessage, SAFETY_REPLIES } from "../../lib/safety";
 import { clearGuestBackup, getGuestId, readAppData, readGuestBackup, writeAppData, writeGuestBackup } from "../../lib/storage";
-import { confirmCloudFriend, createCloudRelationship, getIsAdmin, getReplyAudioSource, loadCloudData, loadEditableCharacterContent, migrateGuestData, pauseCloudTrial, resumeCloudTrial, saveConsentToProfile, saveEditableCharacterContent, sendChatRequest, signInWithProvider, supabase, uploadCharacterPhoto } from "../../lib/supabase";
+import { confirmCloudFriend, createCloudRelationship, getIsAdmin, getReplyAudioSource, loadCloudData, loadEditableCharacterContent, migrateGuestData, pauseCloudTrial, resumeCloudTrial, saveConsentToProfile, saveEditableCharacterContent, sendChatRequest, signInWithProvider, summarizeChat, supabase, uploadCharacterPhoto } from "../../lib/supabase";
 import { type AgeGroup, type AppData, type Character, DEFAULT_PREFERENCES, type Gender, type Message, type Relationship } from "../../lib/types";
 import type { CharacterDraft, ModalName, ScreenName } from "./appTypes";
 
@@ -64,6 +64,87 @@ export function useTodagiApp() {
   const [gateStep, setGateStep] = useState<0 | 1 | 2>(0);
 
   const lang = data.preferences.language;
+
+  // ── Conversation memory ──────────────────────────────────────────────
+  // When a conversation ends (leaving the chat, switching friends, or the
+  // app going to the background) the key points are summarized and saved
+  // as the friend's memory, so the next conversation can pick up from there.
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const guestIdRef = useRef(guestId);
+  guestIdRef.current = guestId;
+  const chatStartCountRef = useRef(new Map<string, number>());
+  const summarizingRef = useRef(new Set<string>());
+  const openChatRef = useRef<string | null>(null);
+
+  async function saveConversationMemory(relationshipId: string) {
+    const relationship = dataRef.current.relationships.find((item) => item.id === relationshipId);
+    if (!relationship || summarizingRef.current.has(relationshipId)) return;
+    const count = relationship.messages.length;
+    const covered = Math.max(
+      chatStartCountRef.current.get(relationshipId) ?? 0,
+      relationship.memoryMessageCount ?? 0,
+    );
+    const newMessages = relationship.messages.slice(covered);
+    if (!newMessages.some((message) => message.role === "user")) return;
+    summarizingRef.current.add(relationshipId);
+    try {
+      const memory = await summarizeChat({
+        relationshipId,
+        characterId: relationship.characterId,
+        guestId: guestIdRef.current,
+        language: langRef.current,
+        memory: relationship.memory,
+        history: relationship.messages.slice(-40).map((message) => ({
+          role: message.role,
+          content: message.content,
+        })),
+      });
+      chatStartCountRef.current.set(relationshipId, count);
+      updateRelationship(relationshipId, (item) => ({ ...item, memory, memoryMessageCount: count }));
+    } catch (error) {
+      console.warn("Could not save the conversation summary", error);
+    } finally {
+      summarizingRef.current.delete(relationshipId);
+    }
+  }
+
+  // Leaving the chat screen or switching friends ends that conversation.
+  useEffect(() => {
+    const nowOpen = screen === "chat" ? activeRelationshipId : null;
+    const wasOpen = openChatRef.current;
+    if (wasOpen && wasOpen !== nowOpen) void saveConversationMemory(wasOpen);
+    if (nowOpen && nowOpen !== wasOpen) {
+      const relationship = dataRef.current.relationships.find((item) => item.id === nowOpen);
+      if (relationship && !chatStartCountRef.current.has(nowOpen)) {
+        chatStartCountRef.current.set(nowOpen, relationship.messages.length);
+      }
+    }
+    openChatRef.current = nowOpen;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, activeRelationshipId]);
+
+  // Closing the app or tab also ends the conversation.
+  useEffect(() => {
+    const onHide = () => {
+      if (openChatRef.current) void saveConversationMemory(openChatRef.current);
+    };
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") onHide();
+    });
+    const doc = Platform.OS === "web" && typeof document !== "undefined" ? document : null;
+    const onVisibility = () => {
+      if (doc?.visibilityState === "hidden") onHide();
+    };
+    doc?.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      subscription.remove();
+      doc?.removeEventListener("visibilitychange", onVisibility);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const activeRelationship =
     data.relationships.find((relationship) => relationship.id === activeRelationshipId) ??
     null;
