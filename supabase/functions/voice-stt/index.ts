@@ -14,9 +14,9 @@ Deno.serve(async (request) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-  const apiKey = Deno.env.get("AI_API_KEY");
+  const apiKey = Deno.env.get("ELEVENLABS_API_KEY");
   if (!apiKey) {
-    return new Response(JSON.stringify({ error: "AI_API_KEY is not configured." }), {
+    return new Response(JSON.stringify({ error: "ELEVENLABS_API_KEY is not configured." }), {
       status: 503,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
@@ -67,20 +67,22 @@ Deno.serve(async (request) => {
       });
     }
   }
+  // ElevenLabs Scribe speech-to-text.
   const providerForm = new FormData();
   providerForm.append("file", audio, audio.name || "recording.webm");
-  providerForm.append("model", Deno.env.get("AI_STT_MODEL") ?? "whisper-1");
+  providerForm.append("model_id", Deno.env.get("ELEVENLABS_STT_MODEL") ?? "scribe_v1");
+  providerForm.append("tag_audio_events", "false");
   const language = incoming.get("language");
-  if (language === "ko" || language === "en") providerForm.append("language", language);
+  if (language === "ko") providerForm.append("language_code", "kor");
+  if (language === "en") providerForm.append("language_code", "eng");
 
-  const baseUrl = Deno.env.get("AI_BASE_URL") ?? "https://api.openai.com/v1";
-  const response = await fetch(`${baseUrl.replace(/\/$/, "")}/audio/transcriptions`, {
+  const response = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
     method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}` },
+    headers: { "xi-api-key": apiKey },
     body: providerForm,
   });
   if (!response.ok) {
-    console.error("STT provider failed", response.status);
+    console.error("ElevenLabs STT failed", response.status, await response.text());
     return new Response(JSON.stringify({ error: "Speech transcription failed." }), {
       status: 502,
       headers: { ...corsHeaders, "Content-Type": "application/json" },

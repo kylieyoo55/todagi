@@ -66,7 +66,7 @@ Deno.serve(async (request) => {
 
   const { data: existing, error: existingError } = await admin
     .from("relationships")
-    .select("id,character_id,status,started_at,memory_note,user_message_count")
+    .select("id,character_id,status,started_at,trial_seconds_used,trial_active_since,memory_note,user_message_count")
     .eq("user_id", user.id)
     .eq("character_id", character.id)
     .maybeSingle();
@@ -102,7 +102,8 @@ Deno.serve(async (request) => {
     const { count, error: countError } = await admin
       .from("relationships")
       .select("id", { count: "exact", head: true })
-      .eq("user_id", user.id);
+      .eq("user_id", user.id)
+      .eq("status", "confirmed");
     if (countError) {
       console.error("Relationship count failed", countError.message);
       return respond({ error: "Could not check the friend limit." }, 500);
@@ -117,9 +118,11 @@ Deno.serve(async (request) => {
       character_id: character.id,
       status: "trial",
       started_at: new Date().toISOString(),
+      trial_seconds_used: 0,
+      trial_active_since: new Date().toISOString(),
       last_message: character.bio,
     })
-    .select("id,character_id,status,started_at,memory_note,user_message_count")
+    .select("id,character_id,status,started_at,trial_seconds_used,trial_active_since,memory_note,user_message_count")
     .single();
   if (insertError) {
     console.error("Relationship creation failed", insertError.message);

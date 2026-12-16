@@ -15,6 +15,8 @@ type GuestRelationship = {
   characterId: string;
   status: "trial" | "confirmed";
   startedAt: number;
+  trialSecondsUsed?: number;
+  trialActiveSince?: number | null;
   memory: string;
   messages: GuestMessage[];
 };
@@ -145,6 +147,12 @@ Deno.serve(async (request) => {
           character_id: item.characterId,
           status: item.status,
           started_at: new Date(item.startedAt).toISOString(),
+          trial_seconds_used:
+            item.trialSecondsUsed ??
+            Math.max(0, Math.floor((Date.now() - item.startedAt) / 1000)),
+          trial_active_since: item.trialActiveSince
+            ? new Date(item.trialActiveSince).toISOString()
+            : null,
           memory_note: item.memory.slice(0, 3500),
           last_message: item.messages[item.messages.length - 1]?.content ?? "",
           user_message_count: item.messages.filter((message) => message.role === "user").length,

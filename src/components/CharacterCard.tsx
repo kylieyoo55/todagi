@@ -1,0 +1,74 @@
+import { Image, Pressable, Text, View } from "react-native";
+import type { Character } from "../../lib/types";
+import { styles } from "../styles";
+import { Pill } from "./Pill";
+
+export function CharacterCard({
+  character,
+  wide,
+  active,
+  isContinuing,
+  busy,
+  onStart,
+  chatLabel,
+  myFriendLabel,
+}: {
+  character: Character;
+  wide: boolean;
+  active: boolean;
+  isContinuing: boolean;
+  busy: boolean;
+  onStart: () => void;
+  chatLabel: string;
+  myFriendLabel: string;
+}) {
+  const photo = (
+    <View style={styles.characterPhotoWrap}>
+      <Image source={character.photo} style={styles.characterPhoto} />
+      <View style={styles.photoCaption}>
+        {!wide ? <Text style={styles.photoName}>{character.name}</Text> : null}
+        {!wide ? <Text style={styles.photoPersonality}>{character.personality}</Text> : null}
+      </View>
+      {active ? (
+        <View style={styles.statusBadge}>
+          <Text style={styles.statusBadgeText}>{myFriendLabel}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+  return (
+    <View style={[styles.characterCard, wide && styles.characterCardWide]}>
+      {wide ? (
+        <View style={styles.characterCardHeading}>
+          <Text style={styles.cardTitle}>{character.name}</Text>
+          <Text style={styles.muted}>{character.personality}</Text>
+        </View>
+      ) : null}
+      {wide ? photo : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${character.name}, ${chatLabel}`}
+          disabled={busy}
+          onPress={onStart}
+          style={styles.mobilePhotoPressable}
+        >
+          {photo}
+        </Pressable>
+      )}
+      {wide ? (
+        <>
+          <Text style={styles.cardBio}>{character.bio}</Text>
+          <View style={styles.cardActions}>
+            <Pill
+              label={chatLabel}
+              compact
+              variant={isContinuing ? "continuing" : "primary"}
+              disabled={busy}
+              onPress={onStart}
+            />
+          </View>
+        </>
+      ) : null}
+    </View>
+  );
+}

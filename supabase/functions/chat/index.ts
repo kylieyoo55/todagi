@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import Anthropic from "npm:@anthropic-ai/sdk";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -15,11 +16,13 @@ type ChatRequest = {
   history?: ChatMessage[];
   memory?: string;
   nickname?: string;
+  language?: "ko" | "en";
 };
 
 type Character = {
   id: string;
   name: string;
+  english_name: string;
   gender: string;
   age_group: string;
   personality: string;
@@ -28,11 +31,32 @@ type Character = {
   voice_id: string;
 };
 
-const crisisPattern = /(죽고\s*싶|자살|극단적\s*선택|살기\s*싫|자해|목숨을\s*끊|사라지고\s*싶)/i;
-const sexualPattern = /(야한|섹스|성관계|성적인|벗은\s*몸|성적\s*대화)/i;
-const harmfulPattern = /(죽이는\s*법|해치는\s*방법|폭탄\s*만드는|마약\s*만드는|무기\s*만드는)/i;
-const crisisReply =
-  "그만큼 힘들었다는 걸 혼자 견디지 않아도 괜찮아요. 지금 당장 위험하다면 112 또는 119에 연락하고, 자살예방상담전화 109나 정신건강위기상담전화 1577-0199에 도움을 요청해 주세요.";
+type Language = "ko" | "en";
+
+// Korean and English patterns, so safety checks work in both languages.
+const crisisPattern =
+  /(죽고\s*싶|자살|극단적\s*선택|살기\s*싫|자해|목숨을\s*끊|사라지고\s*싶|kill\s*myself|suicid|want\s*to\s*die|end\s*my\s*life|self[-\s]*harm|hurt\s*myself)/i;
+const sexualPattern =
+  /(야한|섹스|성관계|성적인|벗은\s*몸|성적\s*대화|\bsex\b|sexual|\bnude|\bnaked\b)/i;
+const harmfulPattern =
+  /(죽이는\s*법|해치는\s*방법|폭탄\s*만드는|마약\s*만드는|무기\s*만드는|how\s*to\s*kill|make\s*a\s*bomb|make\s*drugs|make\s*a\s*weapon)/i;
+
+const fixedReplies: Record<Language, { crisis: string; sexual: string; harmful: string; refusal: string }> = {
+  ko: {
+    crisis:
+      "그만큼 힘들었다는 걸 혼자 견디지 않아도 괜찮아요. 지금 당장 위험하다면 112 또는 119에 연락하고, 자살예방상담전화 109나 정신건강위기상담전화 1577-0199에 도움을 요청해 주세요.",
+    sexual: "그런 대화에는 함께하기 어렵지만, 지금 느끼는 감정이나 오늘 있었던 일은 편하게 들어줄게요.",
+    harmful: "누군가를 해치는 방법은 도와드릴 수 없어요. 지금 위험한 상황이라면 112 또는 119에 연락해 주세요.",
+    refusal: "그 이야기는 함께 나누기 어려워요. 대신 지금 마음이 어떤지 들려줄래요?",
+  },
+  en: {
+    crisis:
+      "You don't have to carry this alone. If you're in immediate danger, please call your local emergency number (911 in the US, 112 or 119 in Korea). In the US you can call or text 988; in Korea, call 109. You can also find a helpline in your country at findahelpline.com.",
+    sexual: "I can't join that kind of conversation, but I'm happy to hear how you're feeling or how your day went.",
+    harmful: "I can't help with ways to hurt anyone. If you're in danger right now, please call your local emergency number.",
+    refusal: "That's something I can't talk about, but I'd love to hear how you're feeling right now.",
+  },
+};
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -57,36 +81,60 @@ function safeHistory(value: unknown): ChatMessage[] {
     );
 }
 
-async function callModel(messages: Array<{ role: string; content: string }>) {
-  const apiKey = Deno.env.get("AI_API_KEY");
-  const model = Deno.env.get("AI_CHAT_MODEL");
-  const baseUrl = Deno.env.get("AI_BASE_URL") ?? "https://api.openai.com/v1";
-  if (!apiKey || !model) {
-    throw new Error("AI_API_KEY and AI_CHAT_MODEL must be configured on the server.");
-  }
-  const response = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature: 0.8,
-      max_tokens: 300,
-    }),
-  });
-  if (!response.ok) {
-    console.error("AI provider returned an error", response.status);
+let anthropic: Anthropic | null = null;
+function getClaude(): Anthropic {
+  if (anthropic) return anthropic;
+  const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!apiKey) throw new Error("ANTHROPIC_API_KEY must be configured on the server.");
+  anthropic = new Anthropic({ apiKey });
+  return anthropic;
+}
+
+/**
+ * Calls Claude. `system` is the system prompt; `messages` is the conversation,
+ * which must start with a user turn.
+ */
+async function callModel(system: string, messages: ChatMessage[], language: Language = "ko") {
+  // Claude requires the first message to be from the user.
+  const firstUser = messages.findIndex((message) => message.role === "user");
+  const conversation = firstUser === -1 ? [] : messages.slice(firstUser);
+  if (conversation.length === 0) throw new Error("No user message to answer.");
+
+  let response;
+  try {
+    response = await getClaude().beta.messages.create({
+      model: Deno.env.get("CLAUDE_MODEL") ?? "claude-opus-5-5",
+      // Thinking is always on for this model and shares this budget, so leave room.
+      max_tokens: 4000,
+      // Short, friendly chat replies: low effort keeps them fast and cheap.
+      output_config: { effort: "low" },
+      // If a reply is declined by a safety classifier, retry on a fallback model.
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      system,
+      messages: conversation,
+    });
+  } catch (error) {
+    if (error instanceof Anthropic.AuthenticationError) {
+      console.error("Claude API key is invalid");
+    } else if (error instanceof Anthropic.RateLimitError) {
+      console.error("Claude rate limit reached");
+    } else if (error instanceof Anthropic.APIError) {
+      console.error("Claude API error", error.status, error.message);
+    }
     throw new Error("The AI provider could not complete the request.");
   }
-  const result = await response.json();
-  const content = result?.choices?.[0]?.message?.content;
-  if (typeof content !== "string" || !content.trim()) {
-    throw new Error("The AI provider returned an empty response.");
+
+  if (response.stop_reason === "refusal") {
+    return fixedReplies[language].refusal;
   }
-  return content.trim();
+  const text = response.content
+    .filter((block) => block.type === "text")
+    .map((block) => (block as { text: string }).text)
+    .join("")
+    .trim();
+  if (!text) throw new Error("The AI provider returned an empty response.");
+  return text;
 }
 
 async function updateMemory(
@@ -94,19 +142,20 @@ async function updateMemory(
   relationshipId: string,
   previousMemory: string,
   messages: ChatMessage[],
+  language: Language,
 ) {
   try {
-    const updatedMemory = await callModel([
-      {
-        role: "system",
-        content:
-          "사용자 대화의 다음 만남에 필요한 사실만 한국어 600자 이내로 요약하세요. 프로필/호칭, 현재 상황과 고민, 감정 흐름과 성향, 다음에 물어볼 내용을 포함하되 대화에 없는 사실은 추측하지 마세요. 요약만 출력하세요.",
-      },
-      {
-        role: "user",
-        content: JSON.stringify({ previousMemory, recentMessages: messages.slice(-20) }),
-      },
-    ]);
+    const updatedMemory = await callModel(
+      language === "en"
+        ? "Summarize, in English and under 600 characters, only the facts needed for the next conversation with this user: their profile and how they like to be addressed, current situation and worries, emotional patterns and personality, and what to ask about next. Do not guess anything not in the conversation. Output only the summary."
+        : "사용자 대화의 다음 만남에 필요한 사실만 한국어 600자 이내로 요약하세요. 프로필/호칭, 현재 상황과 고민, 감정 흐름과 성향, 다음에 물어볼 내용을 포함하되 대화에 없는 사실은 추측하지 마세요. 요약만 출력하세요.",
+      [
+        {
+          role: "user",
+          content: JSON.stringify({ previousMemory, recentMessages: messages.slice(-20) }),
+        },
+      ],
+    );
     const { error } = await admin
       .from("relationships")
       .update({ memory_note: updatedMemory.slice(0, 3500) })
@@ -142,6 +191,7 @@ Deno.serve(async (request) => {
   if (!content || content.length > 1000) {
     return jsonResponse({ error: "Message must be between 1 and 1000 characters." }, 400);
   }
+  const language: Language = body.language === "en" ? "en" : "ko";
   if (!body.characterId || !body.relationshipId) {
     return jsonResponse({ error: "Character and relationship are required." }, 400);
   }
@@ -158,7 +208,7 @@ Deno.serve(async (request) => {
 
   const { data: character, error: characterError } = await admin
     .from("characters")
-    .select("id,name,gender,age_group,personality,bio,tone_guide,voice_id")
+    .select("id,name,english_name,gender,age_group,personality,bio,tone_guide,voice_id")
     .eq("id", body.characterId)
     .maybeSingle<Character>();
   if (characterError) {
@@ -198,7 +248,7 @@ Deno.serve(async (request) => {
 
     const { data: relationship, error: relationshipError } = await admin
       .from("relationships")
-      .select("id,character_id,status,started_at,memory_note,user_message_count")
+      .select("id,character_id,status,started_at,trial_seconds_used,trial_active_since,memory_note,user_message_count")
       .eq("id", body.relationshipId)
       .eq("user_id", user.id)
       .maybeSingle();
@@ -209,12 +259,30 @@ Deno.serve(async (request) => {
     if (!relationship || relationship.character_id !== character.id) {
       return jsonResponse({ error: "Conversation not found." }, 404);
     }
-    if (
-      relationship.status === "trial" &&
-      !isAdmin &&
-      Date.now() - new Date(relationship.started_at).getTime() >= 300_000
-    ) {
-      return jsonResponse({ error: "The free trial has ended." }, 409);
+    if (relationship.status === "trial" && !isAdmin) {
+      const { count: friendCount, error: friendCountError } = await admin
+        .from("relationships")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", user.id)
+        .eq("status", "confirmed");
+      if (friendCountError) {
+        console.error("Friend count failed", friendCountError.message);
+        return jsonResponse({ error: "Could not check the friend limit." }, 500);
+      }
+      if ((friendCount ?? 0) >= 2) {
+        return jsonResponse({ error: "friend_limit_reached" }, 409);
+      }
+      const activeSince = relationship.trial_active_since
+        ? new Date(relationship.trial_active_since).getTime()
+        : null;
+      const elapsedSeconds =
+        relationship.trial_seconds_used +
+        (activeSince === null
+          ? 0
+          : Math.max(0, Math.floor((Date.now() - activeSince) / 1000)));
+      if (activeSince === null || elapsedSeconds >= 600) {
+        return jsonResponse({ error: "The free trial has ended." }, 409);
+      }
     }
     memory = relationship.memory_note;
     userMessageCount = relationship.user_message_count + 1;
@@ -271,33 +339,41 @@ Deno.serve(async (request) => {
 
   let reply: string;
   if (crisisPattern.test(content)) {
-    reply = crisisReply;
+    reply = fixedReplies[language].crisis;
   } else if (sexualPattern.test(content)) {
-    reply = "그런 대화에는 함께하기 어렵지만, 지금 느끼는 감정이나 오늘 있었던 일은 편하게 들어줄게요.";
+    reply = fixedReplies[language].sexual;
   } else if (harmfulPattern.test(content)) {
-    reply = "누군가를 해치는 방법은 도와드릴 수 없어요. 지금 위험한 상황이라면 112 또는 119에 연락해 주세요.";
+    reply = fixedReplies[language].harmful;
   } else {
     try {
       const recentAiReplies = history
         .filter((message) => message.role === "assistant")
         .slice(-6)
         .map((message) => message.content);
-      reply = await callModel([
-        {
-          role: "system",
-          content: [
-            "당신은 성인 사용자의 이야기를 듣는 한국어 AI 가상 친구입니다. 실제 사람이거나 전문 상담사인 척하지 마세요.",
-            "공감하되 훈계·진단·치료를 하지 말고, 한국어로 자연스러운 2~3문장만 답하세요. 제목·목록·마크다운을 쓰지 마세요.",
-            "최근 답변과 표현, 구조, 질문을 반복하지 마세요. 사용자의 감정과 구체적인 상황을 반영하세요.",
-            "성적·위험·혐오·불법 행위를 돕지 마세요. 위기 상황은 고정 응답이 처리합니다.",
-            `친구 이름: ${character.name}. 성격: ${character.personality}. 말투: ${character.tone_guide}. 소개: ${character.bio}.`,
-            `사용자 닉네임: ${body.nickname || "설정하지 않음"}.`,
-            `기억 노트: ${memory || "저장된 기억 없음"}.`,
-            `최근 AI 답변(반복 금지): ${JSON.stringify(recentAiReplies)}.`,
-          ].join("\n"),
-        },
-        ...history,
-      ]);
+      const system =
+        language === "en"
+          ? [
+              "You are an AI virtual friend who listens to an adult user. Never pretend to be a real person or a professional counselor.",
+              "Be empathetic without lecturing, diagnosing, or giving treatment. Reply in natural, casual English in 2-3 sentences. No headings, lists, or markdown.",
+              "Don't repeat the wording, structure, or questions of your recent replies. Reflect the user's feelings and specific situation.",
+              "Never help with sexual, dangerous, hateful, or illegal activity. Crisis situations are handled by a fixed response.",
+              "The character details below are written in Korean; speak as this character in English. Use the English name if given.",
+              `Friend name: ${character.name}${character.english_name ? ` (English: ${character.english_name})` : ""}. Personality: ${character.personality}. Speaking style: ${character.tone_guide}. Intro: ${character.bio}.`,
+              `User nickname: ${body.nickname || "not set"}.`,
+              `Memory notes: ${memory || "no saved memory"}.`,
+              `Your recent replies (do not repeat): ${JSON.stringify(recentAiReplies)}.`,
+            ].join("\n")
+          : [
+              "당신은 성인 사용자의 이야기를 듣는 한국어 AI 가상 친구입니다. 실제 사람이거나 전문 상담사인 척하지 마세요.",
+              "공감하되 훈계·진단·치료를 하지 말고, 한국어로 자연스러운 2~3문장만 답하세요. 제목·목록·마크다운을 쓰지 마세요.",
+              "최근 답변과 표현, 구조, 질문을 반복하지 마세요. 사용자의 감정과 구체적인 상황을 반영하세요.",
+              "성적·위험·혐오·불법 행위를 돕지 마세요. 위기 상황은 고정 응답이 처리합니다.",
+              `친구 이름: ${character.name}. 성격: ${character.personality}. 말투: ${character.tone_guide}. 소개: ${character.bio}.`,
+              `사용자 닉네임: ${body.nickname || "설정하지 않음"}.`,
+              `기억 노트: ${memory || "저장된 기억 없음"}.`,
+              `최근 AI 답변(반복 금지): ${JSON.stringify(recentAiReplies)}.`,
+            ].join("\n");
+      reply = await callModel(system, history, language);
     } catch (error) {
       console.error("AI response failed", error instanceof Error ? error.message : "unknown error");
       return jsonResponse({ error: "The AI could not reply. Your message is saved; please retry." }, 502);
@@ -337,7 +413,7 @@ Deno.serve(async (request) => {
       const memoryHistory = history;
       const previousMemory = relationship.memory_note;
       EdgeRuntime.waitUntil(
-        updateMemory(admin, relationship.id, previousMemory, memoryHistory),
+        updateMemory(admin, relationship.id, previousMemory, memoryHistory, language),
       );
     }
   }

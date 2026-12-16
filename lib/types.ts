@@ -10,6 +10,8 @@ export interface Character {
   name: string;
   personality: string;
   bio: string;
+  toneGuide?: string;
+  photoUrl?: string | null;
   gender: Gender;
   ageGroup: AgeGroup;
   photo: ImageSourcePropType;
@@ -29,6 +31,8 @@ export interface Relationship {
   characterId: string;
   status: RelationshipStatus;
   startedAt: number;
+  trialSecondsUsed?: number;
+  trialActiveSince?: number | null;
   messages: Message[];
   memory: string;
 }

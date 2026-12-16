@@ -1,7 +1,5 @@
-const path = require("node:path");
 const { getDefaultConfig } = require("expo/metro-config");
 
-const config = getDefaultConfig(__dirname);
-config.watchFolders = [path.resolve(__dirname, "..")];
-
-module.exports = config;
+// Only bundle this app's folder. The parent folder holds unrelated files
+// (another project's components and source photos) that must not be watched.
+module.exports = getDefaultConfig(__dirname);

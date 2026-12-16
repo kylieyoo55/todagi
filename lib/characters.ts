@@ -1,7 +1,8 @@
 import type { ImageSourcePropType } from "react-native";
-import type { AgeGroup, Character, Gender } from "./types";
+import { CHARACTERS_EN } from "./charactersEn";
+import type { AgeGroup, Character, Gender, Language } from "./types";
 
-const placeholderPhoto = require("../assets/icon.png");
+const placeholderPhoto = require("../assets/logo-mark.png");
 const photos: ImageSourcePropType[] = Array.from({ length: 48 }, () => placeholderPhoto);
 
 const groups: Array<{
@@ -105,11 +106,21 @@ export const CHARACTERS: Character[] = groups.flatMap((group, groupIndex) =>
       gender: group.gender,
       ageGroup: group.ageGroup,
       photo: photos[groupIndex * 8 + index],
-      voice: group.gender === "female" ? "warm-female" : "calm-male",
+      // Maps to an ElevenLabs voice in supabase/functions/voice-tts.
+      voice: `${group.gender}-${group.ageGroup}`,
     };
   }),
 );
 
-export function getCharacter(id: string): Character | undefined {
-  return CHARACTERS.find((character) => character.id === id);
+
+/**
+ * Returns the character with name, personality and intro in the chosen
+ * language, for display only. Admin editing keeps the original Korean data.
+ */
+export function localizeCharacter(character: Character, language: Language): Character {
+  if (language !== "en") return character;
+  const english = CHARACTERS_EN[character.id];
+  if (!english) return character;
+  const [name, personality, bio] = english;
+  return { ...character, name, personality, bio };
 }

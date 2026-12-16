@@ -32,7 +32,19 @@
       "themeColor": "#202044"
     },
     "plugins": [
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "토다기 음성 입력을 위해 마이크 접근 권한이 필요합니다."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "토다기 캐릭터 프로필 사진을 선택하기 위해 사진 보관함 접근이 필요합니다."
+        }
+      ]
     ]
   }
 }
