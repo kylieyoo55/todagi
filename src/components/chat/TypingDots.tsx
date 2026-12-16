@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Animated, View } from "react-native";
-import { styles } from "../styles";
+import { styles } from "../../styles";
 
 /** Three bouncing dots shown while the friend is "typing". */
 export function TypingDots() {

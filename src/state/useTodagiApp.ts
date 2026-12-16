@@ -1,13 +1,14 @@
-import * as ImagePicker from "expo-image-picker";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, type ScrollViewInstance, useWindowDimensions } from "react-native";
 import { CHARACTERS, localizeCharacter } from "../../lib/characters";
 import { t, type TranslationKey } from "../../lib/i18n";
 import { classifySafetyMessage, SAFETY_REPLIES } from "../../lib/safety";
 import { clearGuestBackup, getGuestId, readAppData, readGuestBackup, writeAppData, writeGuestBackup } from "../../lib/storage";
-import { confirmCloudFriend, createCloudRelationship, getIsAdmin, loadCloudData, loadEditableCharacterContent, migrateGuestData, pauseCloudTrial, resumeCloudTrial, saveConsentToProfile, saveEditableCharacterContent, sendChatRequest, signInWithProvider, supabase, uploadCharacterPhoto } from "../../lib/supabase";
+import { confirmCloudFriend, createCloudRelationship, getIsAdmin, loadCloudData, loadEditableCharacterContent, migrateGuestData, pauseCloudTrial, resumeCloudTrial, sendChatRequest, supabase } from "../../lib/supabase";
 import { type AgeGroup, type AppData, type Character, DEFAULT_PREFERENCES, type Gender, type Message, type Relationship } from "../../lib/types";
-import type { CharacterDraft, ModalName, ScreenName } from "./appTypes";
+import type { ModalName, ScreenName } from "./appTypes";
+import { useAuth } from "./useAuth";
+import { useCharacterEditor } from "./useCharacterEditor";
 import { useConversationMemory } from "./useConversationMemory";
 import { useVoice } from "./useVoice";
 
@@ -37,10 +38,6 @@ export function useTodagiApp() {
   const [characterRowIds, setCharacterRowIds] = useState<string[]>([]);
   const [adminGender, setAdminGender] = useState<Gender>("male");
   const [adminAgeGroup, setAdminAgeGroup] = useState<AgeGroup>("teen");
-  const [characterDrafts, setCharacterDrafts] = useState<Record<string, CharacterDraft>>({});
-  const [photoDrafts, setPhotoDrafts] = useState<Record<string, ImagePicker.ImagePickerAsset>>({});
-  const [editingCharacterId, setEditingCharacterId] = useState<string | null>(null);
-  const [savingCharacterId, setSavingCharacterId] = useState<string | null>(null);
   const [activeRelationshipId, setActiveRelationshipId] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalName>(null);
   const [pendingRechatCharacter, setPendingRechatCharacter] = useState<Character | null>(null);
@@ -51,10 +48,6 @@ export function useTodagiApp() {
   const [tick, setTick] = useState(Date.now());
   const [authUser, setAuthUser] = useState<{ id: string; email?: string } | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [isSignUp, setIsSignUp] = useState(false);
-  const [consents, setConsents] = useState<boolean[]>([false, false, false, false]);
   const [reportReason, setReportReason] = useState<TranslationKey>("inappropriate");
   const [reportMessageId, setReportMessageId] = useState<string | null>(null);
   const [guestId, setGuestId] = useState("");
@@ -73,18 +66,6 @@ export function useTodagiApp() {
   );
   const activeCharacter = activeRelationship
     ? displayCharacterCatalog.find((character) => character.id === activeRelationship.characterId) ?? null
-    : null;
-  const editingCharacter = characterCatalog.find(
-    (character) => character.id === editingCharacterId,
-  ) ?? null;
-  const editingCharacterDraft = editingCharacter
-    ? characterDrafts[editingCharacter.id] ?? {
-        id: editingCharacter.id,
-        name: editingCharacter.name,
-        personality: editingCharacter.personality,
-        bio: editingCharacter.bio,
-        toneGuide: editingCharacter.toneGuide ?? "",
-      }
     : null;
   const confirmedFriendCount = data.relationships.filter(
     (relationship) => relationship.status === "confirmed",
@@ -114,6 +95,22 @@ export function useTodagiApp() {
 
 
   const text = (key: TranslationKey) => t(lang, key);
+
+  const auth = useAuth({
+    text,
+    setBusy,
+    setNotice,
+    setScreen,
+    setAuthUser,
+    setIsAdmin,
+    pendingContinuationCharacterId,
+  });
+  const characterEditor = useCharacterEditor({
+    characterCatalog,
+    setCharacterCatalog,
+    text,
+    setNotice,
+  });
 
   const {
     recordingVoice,
@@ -363,115 +360,6 @@ export function useTodagiApp() {
       ...current,
       preferences: { ...current.preferences, ...patch },
     }));
-  }
-
-  function updateCharacterDraft(
-    character: Character,
-    field: keyof Omit<CharacterDraft, "id">,
-    value: string,
-  ) {
-    setCharacterDrafts((current) => {
-      const existing = current[character.id] ?? {
-        id: character.id,
-        name: character.name,
-        personality: character.personality,
-        bio: character.bio,
-        toneGuide: character.toneGuide ?? "",
-      };
-      return {
-        ...current,
-        [character.id]: { ...existing, [field]: value },
-      };
-    });
-  }
-
-  async function chooseCharacterPhoto(characterId: string) {
-    try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["images"],
-        allowsEditing: true,
-        aspect: [3, 4],
-        quality: 0.85,
-      });
-      if (!result.canceled && result.assets[0]) {
-        setPhotoDrafts((current) => ({ ...current, [characterId]: result.assets[0] }));
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : text("error");
-      if (message.includes("friend_limit_reached")) {
-        setModal(null);
-        showFriendLimit();
-      } else {
-        setNotice(message);
-      }
-    }
-  }
-
-  async function saveCharacterDraft(character: Character) {
-    const draft = characterDrafts[character.id] ?? {
-      id: character.id,
-      name: character.name,
-      personality: character.personality,
-      bio: character.bio,
-      toneGuide: character.toneGuide ?? "",
-    };
-    if (!draft.name.trim()) {
-      setNotice(text("enterFriendName"));
-      return;
-    }
-
-    setSavingCharacterId(character.id);
-    try {
-      let photoUrl = character.photoUrl ?? null;
-      const photoAsset = photoDrafts[character.id];
-      if (photoAsset) {
-        const response = await fetch(photoAsset.uri);
-        if (!response.ok) throw new Error(text("photoReadFailed"));
-        const bytes = await response.arrayBuffer();
-        const supportedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-        const contentType =
-          photoAsset.mimeType && supportedTypes.includes(photoAsset.mimeType)
-            ? photoAsset.mimeType
-            : "image/jpeg";
-        photoUrl = await uploadCharacterPhoto(character.id, bytes, contentType);
-      }
-      const saved = {
-        ...draft,
-        name: draft.name.trim(),
-        personality: draft.personality.trim(),
-        bio: draft.bio.trim(),
-        toneGuide: draft.toneGuide.trim(),
-        photoUrl,
-      };
-      await saveEditableCharacterContent(saved);
-      setCharacterCatalog((current) =>
-        current.map((item) =>
-          item.id === character.id
-            ? {
-                ...item,
-                ...saved,
-                photo: photoUrl ? { uri: photoUrl } : item.photo,
-              }
-            : item,
-        ),
-      );
-      setCharacterDrafts((current) => {
-        const next = { ...current };
-        delete next[character.id];
-        return next;
-      });
-      setPhotoDrafts((current) => {
-        const next = { ...current };
-        delete next[character.id];
-        return next;
-      });
-      setEditingCharacterId(null);
-      setNotice(text("saved"));
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : text("error"));
-    } finally {
-      setSavingCharacterId(null);
-    }
   }
 
   async function savePreferences() {
@@ -790,81 +678,6 @@ export function useTodagiApp() {
     }
   }
 
-  async function authenticate(provider: "google" | "apple") {
-    if (!consents.every(Boolean)) {
-      Alert.alert(text("consentTitle"), text("agree"));
-      return;
-    }
-    setBusy(true);
-    try {
-      const session = await signInWithProvider(provider);
-      if (session?.user) {
-        await saveConsentToProfile(consents);
-        setAuthUser({ id: session.user.id, email: session.user.email });
-        setIsAdmin(await getIsAdmin(session.user.id));
-        if (!pendingContinuationCharacterId) setScreen("home");
-      }
-    } catch (error) {
-      Alert.alert(text("error"), error instanceof Error ? error.message : text("error"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function authenticateEmail() {
-    if (!supabase) {
-      Alert.alert(text("error"), text("supabaseNotConfigured"));
-      return;
-    }
-    if (!email.trim() || password.length < 8 || !consents.every(Boolean)) {
-      Alert.alert(text("consentTitle"), text("signUpCheck"));
-      return;
-    }
-    setBusy(true);
-    try {
-      const result = isSignUp
-        ? await supabase.auth.signUp({
-            email: email.trim(),
-            password,
-            options: {
-              data: {
-                consent_adult: consents[0],
-                consent_ai_companion: consents[1],
-                consent_data_processing: consents[2],
-                consent_medical_limit: consents[3],
-              },
-            },
-          })
-        : await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (result.error) throw result.error;
-      if (result.data.session?.user) {
-        await saveConsentToProfile(consents);
-        setAuthUser({
-          id: result.data.session.user.id,
-          email: result.data.session.user.email,
-        });
-        setIsAdmin(await getIsAdmin(result.data.session.user.id));
-        if (!pendingContinuationCharacterId) setScreen("home");
-      } else {
-        setNotice(text("checkEmail"));
-      }
-    } catch (error) {
-      Alert.alert(text("error"), error instanceof Error ? error.message : text("error"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function resetPassword() {
-    if (!supabase || !email.trim()) {
-      Alert.alert(text("error"), text("enterResetEmail"));
-      return;
-    }
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
-    if (error) Alert.alert(text("error"), error.message);
-    else setNotice(text("resetEmailSent"));
-  }
-
   async function logOut() {
     if (supabase) {
       const { error } = await supabase.auth.signOut();
@@ -958,6 +771,8 @@ export function useTodagiApp() {
   }
 
   return {
+    ...auth,
+    ...characterEditor,
     width,
     wide,
     tablet,
@@ -981,14 +796,6 @@ export function useTodagiApp() {
     setAdminGender,
     adminAgeGroup,
     setAdminAgeGroup,
-    characterDrafts,
-    setCharacterDrafts,
-    photoDrafts,
-    setPhotoDrafts,
-    editingCharacterId,
-    setEditingCharacterId,
-    savingCharacterId,
-    setSavingCharacterId,
     activeRelationshipId,
     setActiveRelationshipId,
     modal,
@@ -1011,14 +818,6 @@ export function useTodagiApp() {
     setAuthUser,
     isAdmin,
     setIsAdmin,
-    email,
-    setEmail,
-    password,
-    setPassword,
-    isSignUp,
-    setIsSignUp,
-    consents,
-    setConsents,
     reportReason,
     setReportReason,
     reportMessageId,
@@ -1032,8 +831,6 @@ export function useTodagiApp() {
     lang,
     activeRelationship,
     activeCharacter,
-    editingCharacter,
-    editingCharacterDraft,
     confirmedFriendCount,
     characters,
     elapsedSeconds,
@@ -1042,9 +839,6 @@ export function useTodagiApp() {
     text,
     showFriendLimit,
     patchPreferences,
-    updateCharacterDraft,
-    chooseCharacterPhoto,
-    saveCharacterDraft,
     savePreferences,
     updateRelationship,
     startFriend,
@@ -1056,9 +850,6 @@ export function useTodagiApp() {
     speakReply,
     sendMessage,
     submitReport,
-    authenticate,
-    authenticateEmail,
-    resetPassword,
     logOut,
     finishTrial,
   };
