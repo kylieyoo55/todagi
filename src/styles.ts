@@ -141,6 +141,8 @@ export const styles = StyleSheet.create({
   memoryRow: { gap: 7, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border },
   consentRow: { flexDirection: "row", gap: 10, alignItems: "flex-start", paddingVertical: 3 },
   consentCheck: { color: colors.ink, fontSize: 20 },
+  consentAllRow: { paddingBottom: 8, marginBottom: 4, borderBottomWidth: 1, borderBottomColor: "rgba(32, 32, 68, 0.12)" },
+  consentAllText: { fontWeight: "700" },
   emptyState: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28, gap: 15 },
   friendCard: { width: "100%", flexDirection: "row", gap: 14, backgroundColor: colors.surface, borderRadius: 23, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: "#F0EDF2" },
   friendCardImage: { width: 92, height: 110, borderRadius: 18 },

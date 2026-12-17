@@ -20,6 +20,8 @@ export function AppDialogs() {
     startFriend,
     submitReport,
     finishTrial,
+    leaveChat,
+    setScreen,
   } = useAppContext();
   return (
   <Modal
@@ -60,6 +62,17 @@ export function AppDialogs() {
               variant="outline"
               disabled={busy}
               onPress={() => void finishTrial(false)}
+            />
+            {/* 나중에 정하기: 아무것도 확정하지 않고 창을 닫아요. 체험 친구는 그대로 남아요. */}
+            <Pill
+              label={`‹ ${text("back")}`}
+              variant="outline"
+              disabled={busy}
+              onPress={() => {
+                setModal(null);
+                leaveChat();
+                setScreen("home");
+              }}
             />
           </>
         ) : null}

@@ -17,6 +17,7 @@ export function Header() {
     text,
     patchPreferences,
     leaveChat,
+    logOut,
   } = useAppContext();
   return (
     <View style={[styles.header, compactHeader && styles.headerCompact, wide && styles.headerWide]}>
@@ -47,7 +48,9 @@ export function Header() {
         </Pressable>
         {!authUser ? (
           <Pill label={text("login")} compact inline onPress={() => setScreen("auth")} />
-        ) : null}
+        ) : (
+          <Pill label={text("logout")} compact inline variant="outline" onPress={() => void logOut()} />
+        )}
       </View>
     </View>
   );

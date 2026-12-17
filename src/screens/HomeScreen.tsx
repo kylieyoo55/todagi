@@ -20,14 +20,7 @@ export function HomeScreen() {
     characters,
     text,
     startFriend,
-    setGateStep,
-    patchPreferences,
   } = useAppContext();
-  // 친구 성별/나이 선택 단계로 돌아가기
-  const backToFriendChoice = () => {
-    setGateStep(2);
-    patchPreferences({ gateDone: false });
-  };
   return (
     <ScrollView ref={scrollRef} contentContainerStyle={[styles.main, wide && styles.mainWide]}>
       {!wide ? (
@@ -73,9 +66,6 @@ export function HomeScreen() {
       <View style={[styles.friendsSection, wide && styles.friendsSectionWide]}>
         <Text style={styles.sectionTitle}>{text("friendsTitle")}</Text>
         <Text style={[styles.sectionSub, styles.friendsSectionSub]}>{text("friendsSub")}</Text>
-        <View style={styles.heroActions}>
-          <Pill label={`‹ ${text("back")}`} inline variant="outline" onPress={backToFriendChoice} />
-        </View>
         {isAdmin ? <Text style={styles.adminNotice}>{text("adminNoLimits")}</Text> : null}
         <View style={styles.characterGrid}>
           {characters.map((character, index) => {

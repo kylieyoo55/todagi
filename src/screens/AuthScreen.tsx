@@ -38,6 +38,18 @@ export function AuthScreen() {
         }
       />
       <SettingsSection title={text("consentTitle")}>
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: consents.every(Boolean) }}
+          style={[styles.consentRow, styles.consentAllRow]}
+          onPress={() => {
+            const next = !consents.every(Boolean);
+            setConsents((current) => current.map(() => next));
+          }}
+        >
+          <Text style={styles.consentCheck}>{consents.every(Boolean) ? "☑" : "□"}</Text>
+          <Text style={[styles.bodyText, styles.consentAllText]}>{text("agreeAll")}</Text>
+        </Pressable>
         {CONSENT_KEYS.map((key, index) => (
           <Pressable
             key={key}
