@@ -1,4 +1,5 @@
-import { Image, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
+import { Photo } from "../components/Photo";
 import type { TranslationKey } from "../../lib/i18n";
 import { CharacterCard } from "../components/CharacterCard";
 import { Pill } from "../components/Pill";
@@ -19,7 +20,14 @@ export function HomeScreen() {
     characters,
     text,
     startFriend,
+    setGateStep,
+    patchPreferences,
   } = useAppContext();
+  // 친구 성별/나이 선택 단계로 돌아가기
+  const backToFriendChoice = () => {
+    setGateStep(2);
+    patchPreferences({ gateDone: false });
+  };
   return (
     <ScrollView ref={scrollRef} contentContainerStyle={[styles.main, wide && styles.mainWide]}>
       {!wide ? (
@@ -42,7 +50,7 @@ export function HomeScreen() {
           </View>
           <View style={styles.heroFaces}>
             {characters.slice(0, 5).map((character, index) => (
-              <Image
+              <Photo
                 key={character.id}
                 source={character.photo}
                 style={[styles.heroFace, index % 2 === 0 && styles.heroFaceRaised]}
@@ -65,9 +73,12 @@ export function HomeScreen() {
       <View style={[styles.friendsSection, wide && styles.friendsSectionWide]}>
         <Text style={styles.sectionTitle}>{text("friendsTitle")}</Text>
         <Text style={[styles.sectionSub, styles.friendsSectionSub]}>{text("friendsSub")}</Text>
+        <View style={styles.heroActions}>
+          <Pill label={`‹ ${text("back")}`} inline variant="outline" onPress={backToFriendChoice} />
+        </View>
         {isAdmin ? <Text style={styles.adminNotice}>{text("adminNoLimits")}</Text> : null}
         <View style={styles.characterGrid}>
-          {characters.map((character) => {
+          {characters.map((character, index) => {
             const relationship = data.relationships.find(
               (item) => item.characterId === character.id,
             );
@@ -80,6 +91,7 @@ export function HomeScreen() {
                 key={character.id}
                 character={character}
                 wide={wide}
+                priority={index < 4}
                 active={active}
                 isContinuing={!!relationship}
                 busy={busy}

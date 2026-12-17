@@ -45,7 +45,8 @@ export function useAuth({
         if (!pendingContinuationCharacterId) setScreen("home");
       }
     } catch (error) {
-      Alert.alert(text("error"), error instanceof Error ? error.message : text("error"));
+      console.error(error);
+      setNotice(text("loginFailed"));
     } finally {
       setBusy(false);
     }
@@ -53,7 +54,7 @@ export function useAuth({
 
   async function authenticateEmail() {
     if (!supabase) {
-      Alert.alert(text("error"), text("supabaseNotConfigured"));
+      setNotice(text("supabaseNotConfigured"));
       return;
     }
     if (!email.trim() || password.length < 8 || !consents.every(Boolean)) {
@@ -89,7 +90,8 @@ export function useAuth({
         setNotice(text("checkEmail"));
       }
     } catch (error) {
-      Alert.alert(text("error"), error instanceof Error ? error.message : text("error"));
+      console.error(error);
+      setNotice(text("loginFailed"));
     } finally {
       setBusy(false);
     }
@@ -101,7 +103,10 @@ export function useAuth({
       return;
     }
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
-    if (error) Alert.alert(text("error"), error.message);
+    if (error) {
+      console.error(error);
+      setNotice(text("error"));
+    }
     else setNotice(text("resetEmailSent"));
   }
 

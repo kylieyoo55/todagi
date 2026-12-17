@@ -1,9 +1,8 @@
-import type { ImageSourcePropType } from "react-native";
 import { CHARACTERS_EN } from "./charactersEn";
-import type { AgeGroup, Character, Gender, Language } from "./types";
+import type { AgeGroup, Character, Gender, Language, PhotoSource } from "./types";
 
-const placeholderPhoto = require("../assets/logo-mark.png");
-const photos: ImageSourcePropType[] = Array.from({ length: 48 }, () => placeholderPhoto);
+const placeholderPhoto: number = require("../assets/logo-mark.png");
+const photos: PhotoSource[] = Array.from({ length: 48 }, () => placeholderPhoto);
 
 const groups: Array<{
   gender: Gender;

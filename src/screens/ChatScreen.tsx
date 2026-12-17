@@ -1,4 +1,5 @@
-import { Image, KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
+import { Photo } from "../components/Photo";
 import { ChatComposer } from "../components/chat/ChatComposer";
 import { ChatHeader } from "../components/chat/ChatHeader";
 import { MemoryCard } from "../components/chat/MemoryCard";
@@ -42,7 +43,7 @@ export function ChatScreen() {
         ))}
         {busy ? (
           <View style={[styles.messageRow, styles.assistantMessageRow]}>
-            <Image source={activeCharacter.photo} style={styles.messageAvatar} />
+            <Photo source={activeCharacter.photo} style={styles.messageAvatar} />
             <View style={[styles.messageBubble, styles.assistantBubble, styles.typingBubble]}>
               <TypingDots />
             </View>

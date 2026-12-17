@@ -1,4 +1,5 @@
-import { Image, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
+import { Photo } from "../components/Photo";
 import { EmptyState } from "../components/EmptyState";
 import { PageHeading } from "../components/PageHeading";
 import { Pill } from "../components/Pill";
@@ -40,7 +41,7 @@ export function FriendsScreen() {
           const lastMessage = relationship.messages[relationship.messages.length - 1];
           return (
             <View key={relationship.id} style={styles.friendCard}>
-              <Image source={character.photo} style={styles.friendCardImage} />
+              <Photo source={character.photo} style={styles.friendCardImage} />
               <View style={styles.friendCardInfo}>
                 <Text style={styles.cardTitle}>{character.name}</Text>
                 <Text style={styles.bodyText}>{text("besties")}</Text>

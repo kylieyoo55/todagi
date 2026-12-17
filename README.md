@@ -35,5 +35,6 @@ Store signing, OAuth provider credentials, privacy-policy/legal review, and stor
 
 - Guest preferences and conversations are stored on the current device.
 - The 48 friend profiles are bundled as seed data. Portrait files are intentionally excluded from this public repository; character cards use the app icon as a temporary placeholder.
+- The first four photos for the chosen friend group are prefetched during the final onboarding step; other groups are not downloaded in the background. Uploaded non-GIF photos wider than 720px are resized when saved; older uploads must be re-uploaded to be resized.
 - Google/Apple OAuth uses Supabase's provider configuration and the `todagi` deep-link scheme.
 - This project does not include credentials. Keep `.env` out of source control.

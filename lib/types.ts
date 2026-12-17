@@ -1,4 +1,5 @@
-import type { ImageSourcePropType } from "react-native";
+/** A bundled image (require) or an uploaded photo's URL. */
+export type PhotoSource = number | { uri: string };
 
 export type Gender = "female" | "male";
 export type AgeGroup = "teen" | "twenties" | "forties";
@@ -14,7 +15,7 @@ export interface Character {
   photoUrl?: string | null;
   gender: Gender;
   ageGroup: AgeGroup;
-  photo: ImageSourcePropType;
+  photo: PhotoSource;
   voice: string;
 }
 

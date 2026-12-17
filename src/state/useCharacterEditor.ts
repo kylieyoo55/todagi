@@ -1,9 +1,13 @@
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import { type Dispatch, type SetStateAction, useState } from "react";
 import type { TranslationKey } from "../../lib/i18n";
 import { saveEditableCharacterContent, uploadCharacterPhoto } from "../../lib/supabase";
 import type { Character } from "../../lib/types";
 import type { CharacterDraft } from "./appTypes";
+
+/** Uploaded friend photos are scaled down to this width (cards show them at most ~360px wide). */
+const PHOTO_MAX_WIDTH = 720;
 
 /** Admin editor for a friend's name, gender, personality, intro, speaking style and photo. */
 export function useCharacterEditor({
@@ -92,14 +96,25 @@ export function useCharacterEditor({
       let photoUrl = character.photoUrl ?? null;
       const photoAsset = photoDrafts[character.id];
       if (photoAsset) {
-        const response = await fetch(photoAsset.uri);
-        if (!response.ok) throw new Error(text("photoReadFailed"));
-        const bytes = await response.arrayBuffer();
         const supportedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-        const contentType =
+        let contentType =
           photoAsset.mimeType && supportedTypes.includes(photoAsset.mimeType)
             ? photoAsset.mimeType
             : "image/jpeg";
+        // Store a small JPEG instead of the full camera photo, so it loads fast
+        // for every user. GIFs are left alone to keep their animation.
+        let uri = photoAsset.uri;
+        if (contentType !== "image/gif" && photoAsset.width > PHOTO_MAX_WIDTH) {
+          const resized = await ImageManipulator.manipulate(photoAsset.uri)
+            .resize({ width: PHOTO_MAX_WIDTH })
+            .renderAsync();
+          const small = await resized.saveAsync({ compress: 0.8, format: SaveFormat.JPEG });
+          uri = small.uri;
+          contentType = "image/jpeg";
+        }
+        const response = await fetch(uri);
+        if (!response.ok) throw new Error(text("photoReadFailed"));
+        const bytes = await response.arrayBuffer();
         photoUrl = await uploadCharacterPhoto(character.id, bytes, contentType);
       }
       const saved = {

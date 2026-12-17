@@ -1,4 +1,5 @@
-import { ActivityIndicator, Image, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, ScrollView, Text, View } from "react-native";
+import { Photo } from "../components/Photo";
 import { colors } from "../../lib/theme";
 import { ChoicePill } from "../components/ChoicePill";
 import { EmptyState } from "../components/EmptyState";
@@ -80,7 +81,7 @@ export function AdminScreen() {
             return (
               <View key={character.id} style={styles.adminCharacterCard}>
                 <View style={styles.adminCharacterSummary}>
-                  <Image source={character.photo} style={styles.adminAvatar} />
+                  <Photo source={character.photo} style={styles.adminAvatar} />
                   <View style={styles.flexOne}>
                     <Text style={styles.cardTitle}>{character.name}</Text>
                     <Text style={styles.muted}>{character.personality}</Text>

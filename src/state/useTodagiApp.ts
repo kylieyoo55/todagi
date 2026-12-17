@@ -1,3 +1,4 @@
+import { Image } from "expo-image";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, type ScrollViewInstance, useWindowDimensions } from "react-native";
 import { CHARACTERS, localizeCharacter } from "../../lib/characters";
@@ -43,6 +44,16 @@ export function useTodagiApp() {
   const [pendingRechatCharacter, setPendingRechatCharacter] = useState<Character | null>(null);
   const [pendingContinuationCharacterId, setPendingContinuationCharacterId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  /** Users see only a friendly message; the technical error goes to the console. */
+  const showError = (error: unknown, key: TranslationKey = "error") => {
+    console.error(error);
+    setNotice(text(key));
+  };
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState("");
   const [tick, setTick] = useState(Date.now());
@@ -196,7 +207,7 @@ export function useTodagiApp() {
         );
       })
       .catch((error: unknown) => {
-        if (active) setNotice(error instanceof Error ? error.message : text("error"));
+        if (active) showError(error);
       })
       .finally(() => {
         if (active) setCharacterRowsLoaded(true);
@@ -208,9 +219,26 @@ export function useTodagiApp() {
   }, []);
 
   useEffect(() => {
+    if (!ready || data.preferences.gateDone || gateStep !== 2 || screen === "auth") return;
+    const photoUrls = characters.slice(0, 4).flatMap((character) =>
+      character.photoUrl ? [character.photoUrl] : [],
+    );
+    if (photoUrls.length === 0) return;
+
+    const timer = setTimeout(() => {
+      void Image.prefetch(photoUrls, "memory-disk")
+        .then((success) => {
+          if (!success) console.warn("Some friend photos could not be prefetched.");
+        })
+        .catch((error: unknown) => console.warn("Friend photo prefetch failed:", error));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [ready, data.preferences.gateDone, gateStep, screen, characters]);
+
+  useEffect(() => {
     if (!ready) return;
     writeAppData(data).catch((error: unknown) => {
-      setNotice(error instanceof Error ? error.message : text("error"));
+      showError(error);
     });
   }, [data, ready]);
 
@@ -227,7 +255,7 @@ export function useTodagiApp() {
         setIsAdmin(await getIsAdmin(user.id));
       })
       .catch((error: unknown) => {
-        if (mounted) setNotice(error instanceof Error ? error.message : text("error"));
+        if (mounted) showError(error);
       });
     const { data: subscription } = supabase.auth.onAuthStateChange(
       (_event, session) => {
@@ -240,7 +268,7 @@ export function useTodagiApp() {
         void getIsAdmin(user.id)
           .then(setIsAdmin)
           .catch((error: unknown) =>
-            setNotice(error instanceof Error ? error.message : text("error")),
+            showError(error),
           );
         // Defer: Supabase must not be called inside the auth callback itself.
         setTimeout(() => {
@@ -249,7 +277,7 @@ export function useTodagiApp() {
               if (!hasConsent) setScreen("auth");
             })
             .catch((error: unknown) =>
-              setNotice(error instanceof Error ? error.message : text("error")),
+              showError(error),
             );
         }, 0);
       },
@@ -342,7 +370,7 @@ export function useTodagiApp() {
           }
         }
       } catch (error) {
-        if (active) setNotice(error instanceof Error ? error.message : text("error"));
+        if (active) showError(error);
       }
     };
     void sync();
@@ -388,7 +416,7 @@ export function useTodagiApp() {
       await writeAppData(data);
       setNotice(text("saved"));
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : text("error"));
+      showError(error);
     }
   }
 
@@ -433,7 +461,7 @@ export function useTodagiApp() {
             trialActiveSince: resumedAt,
           }));
         } catch (error) {
-          setNotice(error instanceof Error ? error.message : text("error"));
+          showError(error);
           setBusy(false);
           return;
         }
@@ -489,11 +517,11 @@ export function useTodagiApp() {
         };
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : text("error");
+      const message = error instanceof Error ? error.message : "";
       if (message.includes("friend_limit_reached")) {
         showFriendLimit();
       } else {
-        setNotice(message);
+        showError(error, "chatUnavailable");
       }
       setBusy(false);
       return;
@@ -534,7 +562,7 @@ export function useTodagiApp() {
             })),
           )
           .catch((error: unknown) =>
-            setNotice(error instanceof Error ? error.message : text("error")),
+            showError(error),
           );
       }
     }
@@ -557,6 +585,7 @@ export function useTodagiApp() {
                 body: { relationshipId: relationship.id },
               });
               if (error) {
+                console.error(error);
                 setNotice((await readableFunctionError(error)).message);
                 return;
               }
@@ -574,7 +603,7 @@ export function useTodagiApp() {
             setModal(null);
             setScreen("friends");
           })().catch((error: unknown) =>
-            setNotice(error instanceof Error ? error.message : text("error")),
+            showError(error),
           ),
         },
       ],
@@ -653,11 +682,11 @@ export function useTodagiApp() {
         messages: item.messages.filter((message) => message.id !== userMessageId),
       }));
       setDraft((current) => current || content);
-      const message = error instanceof Error ? error.message : text("error");
+      const message = error instanceof Error ? error.message : "";
       if (message.includes("friend_limit_reached")) {
         showFriendLimit();
       } else {
-        setNotice(message);
+        showError(error, "chatUnavailable");
       }
     } finally {
       setBusy(false);
@@ -692,7 +721,7 @@ export function useTodagiApp() {
       }));
       setNotice(text("reported"));
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : text("error"));
+      showError(error);
     } finally {
       setBusy(false);
       setModal(null);
@@ -703,7 +732,7 @@ export function useTodagiApp() {
     if (supabase) {
       const { error } = await supabase.auth.signOut();
       if (error) {
-        setNotice(error.message);
+        showError(error);
         return;
       }
     }
@@ -723,7 +752,7 @@ export function useTodagiApp() {
         }));
       }
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : text("error"));
+      showError(error);
       return;
     }
     setScreen("home");
@@ -754,7 +783,7 @@ export function useTodagiApp() {
         }));
         setModal(null);
       } catch (error) {
-        setNotice(error instanceof Error ? error.message : text("error"));
+        showError(error);
       } finally {
         setBusy(false);
       }
@@ -785,7 +814,7 @@ export function useTodagiApp() {
       setModal(null);
       setScreen("home");
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : text("error"));
+      showError(error);
     } finally {
       setBusy(false);
     }

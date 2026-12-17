@@ -1,6 +1,7 @@
 import {
   type AudioPlayer,
   createAudioPlayer,
+  getRecordingPermissionsAsync,
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
@@ -12,6 +13,31 @@ import type { TranslationKey } from "../../lib/i18n";
 import { getReplyAudioSource, supabase } from "../../lib/supabase";
 import type { Character, Language } from "../../lib/types";
 import type { ScreenName } from "./appTypes";
+
+/** Remembered for the rest of the session once the microphone is allowed. */
+let microphoneGranted = false;
+
+/**
+ * Asks for the microphone only when it has not been allowed yet.
+ * On web, requestRecordingPermissionsAsync opens the microphone every time it is
+ * called, which made the browser show its permission prompt on every recording.
+ * Checking the current permission first (no prompt) avoids that.
+ */
+async function ensureMicrophonePermission() {
+  if (microphoneGranted) return true;
+  try {
+    const current = await getRecordingPermissionsAsync();
+    if (current.granted) {
+      microphoneGranted = true;
+      return true;
+    }
+  } catch {
+    // Some browsers cannot report the permission state; fall through and ask.
+  }
+  const requested = await requestRecordingPermissionsAsync();
+  microphoneGranted = requested.granted;
+  return requested.granted;
+}
 
 /**
  * Voice features of the chat:
@@ -35,6 +61,11 @@ export function useVoice({
   setDraft: Dispatch<SetStateAction<string>>;
   canStartRecording: () => boolean;
 }) {
+  /** Users see only a friendly message; the technical error goes to the console. */
+  const showVoiceError = (error: unknown) => {
+    console.error(error);
+    setNotice(text("voiceNotConfigured"));
+  };
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [transcribingVoice, setTranscribingVoice] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -84,7 +115,8 @@ export function useVoice({
       );
       setNotice(text("voiceTranscribed"));
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : text("error"));
+      console.error(error);
+      setNotice(text("transcribeFailed"));
     } finally {
       setTranscribingVoice(false);
     }
@@ -101,8 +133,7 @@ export function useVoice({
       return;
     }
     try {
-      const permission = await requestRecordingPermissionsAsync();
-      if (!permission.granted) {
+      if (!(await ensureMicrophonePermission())) {
         setNotice(text("microphonePermissionDenied"));
         return;
       }
@@ -114,7 +145,7 @@ export function useVoice({
         void finishVoiceRecording();
       }, 30_000);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : text("error"));
+      showVoiceError(error);
     }
   }
 
@@ -147,7 +178,7 @@ export function useVoice({
       player.play();
     } catch (error) {
       stopSpeaking();
-      setNotice(error instanceof Error ? error.message : text("error"));
+      showVoiceError(error);
     }
   }
 
@@ -164,7 +195,7 @@ export function useVoice({
       .stop()
       .then(() => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }))
       .catch((error: unknown) =>
-        setNotice(error instanceof Error ? error.message : text("error")),
+        showVoiceError(error),
       );
   }, [recorder, screen]);
 

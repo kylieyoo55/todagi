@@ -1,4 +1,5 @@
-import { Image, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import { Photo } from "../Photo";
 import { useAppContext } from "../../state/AppContext";
 import { styles } from "../../styles";
 
@@ -15,7 +16,7 @@ export function ChatHeader() {
         <Text style={styles.backGlyph}>‹</Text>
       </Pressable>
       <View>
-        <Image source={activeCharacter.photo} style={styles.chatAvatar} />
+        <Photo source={activeCharacter.photo} style={styles.chatAvatar} />
         <View style={styles.onlineDot} />
       </View>
       <View style={styles.flexOne}>
