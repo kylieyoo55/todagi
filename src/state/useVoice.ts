@@ -113,7 +113,6 @@ export function useVoice({
       setDraft((current) =>
         `${current}${current.trim() ? " " : ""}${result.text}`.slice(0, 1000),
       );
-      setNotice(text("voiceTranscribed"));
     } catch (error) {
       console.error(error);
       setNotice(text("transcribeFailed"));

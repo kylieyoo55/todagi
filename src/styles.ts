@@ -1,6 +1,22 @@
 import { Platform, StyleSheet } from "react-native";
 import { colors, radii } from "../lib/theme";
 
+/**
+ * Mobile browsers draw their own border, inner shadow, focus ring and press
+ * effect on <textarea> and <button>. In the chat bar they showed up as faint
+ * lines, so turn them all off (web only).
+ */
+const webPlainControl = (Platform.OS === "web"
+  ? {
+      outlineStyle: "none",
+      borderWidth: 0,
+      boxShadow: "none",
+      appearance: "none",
+      WebkitAppearance: "none",
+      WebkitTapHighlightColor: "transparent",
+    }
+  : {}) as object;
+
 export const styles = StyleSheet.create({
   app: { flex: 1, backgroundColor: colors.paper },
   loadingPage: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.paper, padding: 24 },
@@ -194,11 +210,11 @@ export const styles = StyleSheet.create({
   composer: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12, backgroundColor: "#FBFAFF" },
   composerShell: { flexDirection: "row", alignItems: "flex-end", gap: 6, padding: 5, borderRadius: 28, backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#E6E1F5", shadowColor: "#4B3FA0", shadowOpacity: 0.07, shadowRadius: 14, shadowOffset: { width: 0, height: 4 } },
   composerShellRecording: { borderColor: "#F1BCD1", backgroundColor: "#FFF7FA" },
-  voiceButton: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: colors.lilacLight },
+  voiceButton: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: colors.lilacLight, ...webPlainControl },
   voiceButtonRecording: { backgroundColor: "#FFE2EC" },
-  composerSendButton: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: "#8C7BEA" },
+  composerSendButton: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: "#8C7BEA", overflow: "hidden", ...webPlainControl },
   composerSendDisabled: { backgroundColor: "#EEEBF5" },
-  composerInput: { flex: 1, minWidth: 0, minHeight: 42, maxHeight: 120, paddingHorizontal: 8, paddingTop: 11, paddingBottom: 11, color: colors.ink, fontSize: 15, outlineStyle: "none" } as object,
+  composerInput: { flex: 1, minWidth: 0, minHeight: 42, maxHeight: 120, paddingHorizontal: 8, paddingTop: 11, paddingBottom: 11, color: colors.ink, fontSize: 15, backgroundColor: "transparent", ...webPlainControl } as object,
   languageOptions: { flexDirection: "row", gap: 12, marginTop: 18, marginBottom: 6 },
   languageCard: { flex: 1, alignItems: "center", gap: 6, paddingVertical: 22, paddingHorizontal: 10, borderRadius: 22, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
   languageCardSelected: { borderColor: "#8C7BEA", backgroundColor: "#F5F2FF" },
