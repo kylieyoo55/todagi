@@ -39,9 +39,37 @@ async function ensureMicrophonePermission() {
   return requested.granted;
 }
 
+/** The part of the browser's Web Speech API (SpeechRecognition) that this file uses. */
+type BrowserSpeechRecognition = {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+
+/**
+ * Returns the browser's free speech recognizer when this is the web app and the
+ * browser supports it (Chrome, Edge, Safari). Returns null otherwise.
+ */
+function getBrowserSpeechRecognition(): (new () => BrowserSpeechRecognition) | null {
+  if (Platform.OS !== "web" || typeof window === "undefined") return null;
+  const w = window as unknown as {
+    SpeechRecognition?: new () => BrowserSpeechRecognition;
+    webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
 /**
  * Voice features of the chat:
- * - the mic records speech and types the transcript into the message box (ElevenLabs Scribe)
+ * - the mic records speech and types the transcript into the message box.
+ *   On the web it uses the browser's built-in speech recognition (free, no API key).
+ *   Other platforms fall back to ElevenLabs Scribe through the voice-stt function.
  * - the listen button reads a friend's reply aloud (ElevenLabs voices)
  */
 export function useVoice({
@@ -72,6 +100,51 @@ export function useVoice({
   const voiceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const playerRef = useRef<AudioPlayer | null>(null);
+  const browserSpeechRef = useRef<BrowserSpeechRecognition | null>(null);
+
+  /** Web only: the browser transcribes speech itself, so nothing is uploaded. */
+  function toggleBrowserSpeech(SpeechRecognitionCtor: new () => BrowserSpeechRecognition) {
+    if (browserSpeechRef.current) {
+      browserSpeechRef.current.stop();
+      return;
+    }
+    if (!canStartRecording() || transcribingVoice) return;
+    try {
+      const recognition = new SpeechRecognitionCtor();
+      recognition.lang = lang === "ko" ? "ko-KR" : "en-US";
+      recognition.interimResults = false;
+      recognition.continuous = false;
+      recognition.onresult = (event) => {
+        const transcript = event.results[0]?.[0]?.transcript?.trim() ?? "";
+        if (!transcript) return;
+        setDraft((current) =>
+          `${current}${current.trim() ? " " : ""}${transcript}`.slice(0, 1000),
+        );
+      };
+      recognition.onerror = (event) => {
+        // "no-speech" and "aborted" just mean nothing was said or it was cancelled.
+        if (event.error === "no-speech" || event.error === "aborted") return;
+        console.error(event.error);
+        setNotice(
+          event.error === "not-allowed" || event.error === "service-not-allowed"
+            ? text("microphonePermissionDenied")
+            : text("transcribeFailed"),
+        );
+      };
+      recognition.onend = () => {
+        browserSpeechRef.current = null;
+        setRecordingVoice(false);
+      };
+      browserSpeechRef.current = recognition;
+      setRecordingVoice(true);
+      recognition.start();
+    } catch (error) {
+      browserSpeechRef.current = null;
+      setRecordingVoice(false);
+      console.error(error);
+      setNotice(text("transcribeFailed"));
+    }
+  }
 
   async function finishVoiceRecording() {
     if (!recorder.isRecording) return;
@@ -122,6 +195,11 @@ export function useVoice({
   }
 
   async function toggleVoiceInput() {
+    const browserSpeech = getBrowserSpeechRecognition();
+    if (browserSpeech) {
+      toggleBrowserSpeech(browserSpeech);
+      return;
+    }
     if (recorder.isRecording) {
       await finishVoiceRecording();
       return;
@@ -182,7 +260,10 @@ export function useVoice({
   }
 
   useEffect(() => {
-    if (screen !== "chat") stopSpeaking();
+    if (screen !== "chat") {
+      stopSpeaking();
+      browserSpeechRef.current?.abort();
+    }
   }, [screen]);
 
   useEffect(() => {
