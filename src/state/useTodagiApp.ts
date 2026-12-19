@@ -235,6 +235,23 @@ export function useTodagiApp() {
     return () => clearTimeout(timer);
   }, [ready, data.preferences.gateDone, gateStep, screen, characters]);
 
+  // Every launch: warm the image cache for all friend photos so they appear
+  // without the logo placeholder. Public photo URLs are stable, so the cache is reused.
+  useEffect(() => {
+    if (!ready) return;
+    const allPhotoUrls = characters.flatMap((character) =>
+      character.photoUrl ? [character.photoUrl] : [],
+    );
+    if (allPhotoUrls.length === 0) return;
+
+    const timer = setTimeout(() => {
+      void Image.prefetch(allPhotoUrls, "memory-disk").catch((error: unknown) =>
+        console.warn("Friend photo prefetch failed:", error),
+      );
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [ready, characters]);
+
   useEffect(() => {
     if (!ready) return;
     writeAppData(data).catch((error: unknown) => {
