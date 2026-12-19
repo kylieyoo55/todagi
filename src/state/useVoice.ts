@@ -53,11 +53,21 @@ type BrowserSpeechRecognition = {
 };
 
 /**
+ * Safari (including iPhone and iPad) has an unreliable Web Speech implementation,
+ * so it keeps using the ElevenLabs recording path, which works there.
+ */
+function isSafariBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /^((?!chrome|android|edg).)*safari/i.test(navigator.userAgent);
+}
+
+/**
  * Returns the browser's free speech recognizer when this is the web app and the
- * browser supports it (Chrome, Edge, Safari). Returns null otherwise.
+ * browser supports it (Chrome, Edge). Returns null otherwise.
  */
 function getBrowserSpeechRecognition(): (new () => BrowserSpeechRecognition) | null {
   if (Platform.OS !== "web" || typeof window === "undefined") return null;
+  if (isSafariBrowser()) return null;
   const w = window as unknown as {
     SpeechRecognition?: new () => BrowserSpeechRecognition;
     webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
