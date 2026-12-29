@@ -49,5 +49,8 @@ assets/photos/
 /ios
 /android
 
-# Supabase CLI local state
-supabase/.temp/
+# Firebase CLI local state
+.firebase/
+firebase-debug.log
+firestore-debug.log
+functions/lib/

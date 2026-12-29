@@ -3,5 +3,5 @@
   "compilerOptions": {
     "strict": true
   },
-  "exclude": ["supabase/functions", "dist", "web-build"]
+  "exclude": ["functions", "api", "dist", "web-build"]
 }

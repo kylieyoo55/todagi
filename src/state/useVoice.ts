@@ -9,20 +9,18 @@ import {
 } from "expo-audio";
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
+import { LANGUAGE_META } from "../../lib/config";
+import {
+  firebaseConfigured,
+  getReplyAudioSource,
+  transcribeAudioWithGoogle,
+} from "../../lib/firebase";
 import type { TranslationKey } from "../../lib/i18n";
-import { getReplyAudioSource, supabase } from "../../lib/supabase";
 import type { Character, Language } from "../../lib/types";
 import type { ScreenName } from "./appTypes";
 
-/** Remembered for the rest of the session once the microphone is allowed. */
 let microphoneGranted = false;
 
-/**
- * Asks for the microphone only when it has not been allowed yet.
- * On web, requestRecordingPermissionsAsync opens the microphone every time it is
- * called, which made the browser show its permission prompt on every recording.
- * Checking the current permission first (no prompt) avoids that.
- */
 async function ensureMicrophonePermission() {
   if (microphoneGranted) return true;
   try {
@@ -32,14 +30,13 @@ async function ensureMicrophonePermission() {
       return true;
     }
   } catch {
-    // Some browsers cannot report the permission state; fall through and ask.
+    // Fall through and ask.
   }
   const requested = await requestRecordingPermissionsAsync();
   microphoneGranted = requested.granted;
   return requested.granted;
 }
 
-/** The part of the browser's Web Speech API (SpeechRecognition) that this file uses. */
 type BrowserSpeechRecognition = {
   lang: string;
   interimResults: boolean;
@@ -52,19 +49,11 @@ type BrowserSpeechRecognition = {
   abort: () => void;
 };
 
-/**
- * Safari (including iPhone and iPad) has an unreliable Web Speech implementation,
- * so it keeps using the ElevenLabs recording path, which works there.
- */
 function isSafariBrowser(): boolean {
   if (typeof navigator === "undefined") return false;
   return /^((?!chrome|android|edg).)*safari/i.test(navigator.userAgent);
 }
 
-/**
- * Returns the browser's free speech recognizer when this is the web app and the
- * browser supports it (Chrome, Edge). Returns null otherwise.
- */
 function getBrowserSpeechRecognition(): (new () => BrowserSpeechRecognition) | null {
   if (Platform.OS !== "web" || typeof window === "undefined") return null;
   if (isSafariBrowser()) return null;
@@ -75,31 +64,41 @@ function getBrowserSpeechRecognition(): (new () => BrowserSpeechRecognition) | n
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+async function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("Could not encode audio."));
+    reader.readAsDataURL(blob);
+  });
+}
+
 /**
- * Voice features of the chat:
- * - the mic records speech and types the transcript into the message box.
- *   On the web it uses the browser's built-in speech recognition (free, no API key).
- *   Other platforms fall back to ElevenLabs Scribe through the voice-stt function.
- * - the listen button reads a friend's reply aloud (ElevenLabs voices)
+ * Voice features for admin testing (regular users remain text-only):
+ * - Mic button: browser Web Speech API on Chrome/Edge, or Google Gemini STT (gemini-transcribe-1)
+ * - Listen button: Google Voice TTS (gemini-3.8-flash-lite-tts) via Cloud Function voiceTts
  */
 export function useVoice({
   screen,
-  guestId,
-  lang,
+  canUseVoice,
+  chatLang,
   text,
   setNotice,
   setDraft,
   canStartRecording,
 }: {
   screen: ScreenName;
-  guestId: string;
-  lang: Language;
+  canUseVoice: boolean;
+  chatLang: Language;
   text: (key: TranslationKey) => string;
   setNotice: (message: string) => void;
   setDraft: Dispatch<SetStateAction<string>>;
   canStartRecording: () => boolean;
 }) {
-  /** Users see only a friendly message; the technical error goes to the console. */
   const showVoiceError = (error: unknown) => {
     console.error(error);
     setNotice(text("voiceNotConfigured"));
@@ -112,7 +111,6 @@ export function useVoice({
   const playerRef = useRef<AudioPlayer | null>(null);
   const browserSpeechRef = useRef<BrowserSpeechRecognition | null>(null);
 
-  /** Web only: the browser transcribes speech itself, so nothing is uploaded. */
   function toggleBrowserSpeech(SpeechRecognitionCtor: new () => BrowserSpeechRecognition) {
     if (browserSpeechRef.current) {
       browserSpeechRef.current.stop();
@@ -121,7 +119,7 @@ export function useVoice({
     if (!canStartRecording() || transcribingVoice) return;
     try {
       const recognition = new SpeechRecognitionCtor();
-      recognition.lang = lang === "ko" ? "ko-KR" : "en-US";
+      recognition.lang = LANGUAGE_META[chatLang].bcp47;
       recognition.interimResults = false;
       recognition.continuous = false;
       recognition.onresult = (event) => {
@@ -132,7 +130,6 @@ export function useVoice({
         );
       };
       recognition.onerror = (event) => {
-        // "no-speech" and "aborted" just mean nothing was said or it was cancelled.
         if (event.error === "no-speech" || event.error === "aborted") return;
         console.error(event.error);
         setNotice(
@@ -165,36 +162,22 @@ export function useVoice({
     try {
       await recorder.stop();
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
-      if (!supabase) throw new Error(text("voiceNotConfigured"));
+      if (!firebaseConfigured) throw new Error(text("voiceNotConfigured"));
       const uri = recorder.uri;
       if (!uri) throw new Error(text("recordingMissing"));
-      const formData = new FormData();
-      if (Platform.OS === "web") {
-        const audioResponse = await fetch(uri);
-        if (!audioResponse.ok) throw new Error(text("recordingReadFailed"));
-        const audio = await audioResponse.blob();
-        if (audio.size === 0) throw new Error(text("recordingEmpty"));
-        formData.append("audio", audio, "recording.webm");
-      } else {
-        // React Native's FormData uploads local files from a { uri, name, type } object.
-        formData.append("audio", {
-          uri,
-          name: "recording.m4a",
-          type: "audio/m4a",
-        } as unknown as Blob);
-      }
-      formData.append("guestId", guestId);
-      formData.append("language", lang);
-      const { data: result, error } = await supabase.functions.invoke<{ text?: string }>(
-        "voice-stt",
-        { body: formData },
-      );
-      if (error) throw error;
-      if (typeof result?.text !== "string" || !result.text.trim()) {
-        throw new Error(text("transcribeFailed"));
-      }
+      const audioResponse = await fetch(uri);
+      if (!audioResponse.ok) throw new Error(text("recordingReadFailed"));
+      const blob = await audioResponse.blob();
+      if (blob.size === 0) throw new Error(text("recordingEmpty"));
+      const mimeType = blob.type && blob.type.startsWith("audio/") ? blob.type : "audio/mp4";
+      const audioBase64 = await blobToBase64(blob);
+      const transcript = await transcribeAudioWithGoogle({
+        audioBase64,
+        mimeType,
+        language: chatLang,
+      });
       setDraft((current) =>
-        `${current}${current.trim() ? " " : ""}${result.text}`.slice(0, 1000),
+        `${current}${current.trim() ? " " : ""}${transcript}`.slice(0, 1000),
       );
     } catch (error) {
       console.error(error);
@@ -205,6 +188,7 @@ export function useVoice({
   }
 
   async function toggleVoiceInput() {
+    if (!canUseVoice) return;
     const browserSpeech = getBrowserSpeechRecognition();
     if (browserSpeech) {
       toggleBrowserSpeech(browserSpeech);
@@ -215,7 +199,7 @@ export function useVoice({
       return;
     }
     if (!canStartRecording() || transcribingVoice) return;
-    if (!supabase) {
+    if (!firebaseConfigured) {
       setNotice(text("voiceNotConfigured"));
       return;
     }
@@ -243,7 +227,7 @@ export function useVoice({
   }
 
   async function speakReply(messageId: string, content: string, character: Character) {
-    // Tapping the message that is playing stops it.
+    if (!canUseVoice) return;
     if (speakingMessageId === messageId) {
       stopSpeaking();
       return;
@@ -254,7 +238,7 @@ export function useVoice({
       const source = await getReplyAudioSource({
         text: content,
         voiceId: character.voice,
-        guestId,
+        language: chatLang,
       });
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       const player = createAudioPlayer(source);
@@ -270,11 +254,11 @@ export function useVoice({
   }
 
   useEffect(() => {
-    if (screen !== "chat") {
+    if (screen !== "chat" || !canUseVoice) {
       stopSpeaking();
       browserSpeechRef.current?.abort();
     }
-  }, [screen]);
+  }, [screen, canUseVoice]);
 
   useEffect(() => {
     if (screen === "chat" || !recorder.isRecording) return;
@@ -284,9 +268,7 @@ export function useVoice({
     void recorder
       .stop()
       .then(() => setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }))
-      .catch((error: unknown) =>
-        showVoiceError(error),
-      );
+      .catch((error: unknown) => showVoiceError(error));
   }, [recorder, screen]);
 
   return {

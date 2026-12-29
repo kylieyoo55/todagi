@@ -1,0 +1,28 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAdmin() {
+      return request.auth != null && (
+        request.auth.token.admin == true ||
+        (
+          request.auth.token.email == 'kylieyoo55@gmail.com' &&
+          request.auth.token.email_verified == true
+        )
+      );
+    }
+
+    match /character-photos/{characterId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+      allow delete: if isAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

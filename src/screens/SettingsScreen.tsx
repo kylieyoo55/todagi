@@ -1,4 +1,5 @@
-import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { LANGUAGE_META, SUPPORTED_LANGUAGES } from "../../lib/config";
 import type { TranslationKey } from "../../lib/i18n";
 import type { AgeGroup } from "../../lib/types";
 import { ChoicePill } from "../components/ChoicePill";
@@ -16,12 +17,15 @@ export function SettingsScreen() {
     setScreen,
     displayCharacterCatalog,
     authUser,
+    canUseVoice,
     lang,
+    chatLang,
     text,
     patchPreferences,
     savePreferences,
-    updateRelationship,
+    clearMemory,
     logOut,
+    deleteAccount,
   } = useAppContext();
   const ageOptions: Array<[AgeGroup, TranslationKey]> = [
     ["teen", "teen"],
@@ -62,41 +66,86 @@ export function SettingsScreen() {
           ))}
         </View>
       </SettingsSection>
-      <SettingsSection title={text("language")}>
+      <SettingsSection title={text("uiLanguage")}>
         <View style={styles.filterRow}>
-          <ChoicePill label="한국어" active={lang === "ko"} onPress={() => patchPreferences({ language: "ko" })} />
-          <ChoicePill label="English" active={lang === "en"} onPress={() => patchPreferences({ language: "en" })} />
+          {SUPPORTED_LANGUAGES.map((code) => (
+            <ChoicePill
+              key={code}
+              label={`${LANGUAGE_META[code].flag} ${LANGUAGE_META[code].nativeLabel}`}
+              active={lang === code}
+              onPress={() => patchPreferences({ language: code })}
+            />
+          ))}
         </View>
       </SettingsSection>
-      <SettingsSection title={text("sound")}>
-        <Pressable style={styles.switchRow} onPress={() => patchPreferences({ autoVoice: !data.preferences.autoVoice })}>
-          <Text style={styles.bodyText}>{text("autoVoice")}</Text>
-          <Text style={styles.switchValue}>{data.preferences.autoVoice ? "●" : "○"}</Text>
-        </Pressable>
-      </SettingsSection>
-      <SettingsSection title={text("memory")}>
-        {data.relationships.length ? data.relationships.map((relationship) => {
-          const character = displayCharacterCatalog.find((item) => item.id === relationship.characterId);
-          return (
-            <View key={relationship.id} style={styles.memoryRow}>
-              <Text style={styles.bodyText}>{character?.name ?? ""}</Text>
-              <Text style={styles.muted}>{relationship.memory || text("noMemory")}</Text>
-              <Pill
-                label={text("clearMemory")}
-                compact
-                variant="outline"
-                onPress={() => updateRelationship(relationship.id, (item) => ({ ...item, memory: "" }))}
-              />
+      <SettingsSection title={text("chatLanguage")} description={text("chatLanguageSub")}>
+        <View style={styles.filterRow}>
+          {SUPPORTED_LANGUAGES.map((code) => (
+            <ChoicePill
+              key={code}
+              label={`${LANGUAGE_META[code].flag} ${LANGUAGE_META[code].nativeLabel}`}
+              active={chatLang === code}
+              onPress={() => patchPreferences({ chatLanguage: code })}
+            />
+          ))}
+        </View>
+        {chatLang !== lang ? (
+          <Pressable
+            style={styles.switchRow}
+            onPress={() =>
+              patchPreferences({ showTranslationHint: !data.preferences.showTranslationHint })
+            }
+          >
+            <View style={styles.flexOne}>
+              <Text style={styles.bodyText}>{text("translationHint")}</Text>
+              <Text style={styles.muted}>{text("translationHintSub")}</Text>
             </View>
-          );
-        }) : <Text style={styles.muted}>{text("noActiveChats")}</Text>}
+            <Text style={styles.switchValue}>
+              {data.preferences.showTranslationHint ? "●" : "○"}
+            </Text>
+          </Pressable>
+        ) : null}
+      </SettingsSection>
+      {canUseVoice ? (
+        <SettingsSection title={text("sound")} description={text("adminVoiceBadge")}>
+          <Pressable
+            style={styles.switchRow}
+            onPress={() => patchPreferences({ autoVoice: !data.preferences.autoVoice })}
+          >
+            <Text style={styles.bodyText}>{text("autoVoice")}</Text>
+            <Text style={styles.switchValue}>{data.preferences.autoVoice ? "●" : "○"}</Text>
+          </Pressable>
+        </SettingsSection>
+      ) : null}
+      <SettingsSection title={text("memory")}>
+        {data.relationships.length ? (
+          data.relationships.map((relationship) => {
+            const character = displayCharacterCatalog.find(
+              (item) => item.id === relationship.characterId,
+            );
+            return (
+              <View key={relationship.id} style={styles.memoryRow}>
+                <Text style={styles.bodyText}>{character?.name ?? ""}</Text>
+                <Text style={styles.muted}>{relationship.memory || text("noMemory")}</Text>
+                <Pill
+                  label={text("clearMemory")}
+                  compact
+                  variant="outline"
+                  onPress={() => clearMemory(relationship.id)}
+                />
+              </View>
+            );
+          })
+        ) : (
+          <Text style={styles.muted}>{text("noActiveChats")}</Text>
+        )}
       </SettingsSection>
       <SettingsSection title={text("notice")}>
         <Text style={styles.bodyText}>{text("settingsDisclaimer")}</Text>
         <Pill label={text("guidelines")} variant="outline" onPress={() => setScreen("guidelines")} />
       </SettingsSection>
       {authUser ? (
-        <Pill label={text("deleteAccount")} variant="danger" onPress={() => Alert.alert(text("deleteAccount"), text("deleteAccountBody"))} />
+        <Pill label={text("deleteAccount")} variant="danger" onPress={deleteAccount} />
       ) : null}
       <Footer />
     </ScrollView>

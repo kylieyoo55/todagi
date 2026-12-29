@@ -4,13 +4,14 @@ import type { Gender } from "../../lib/types";
 export type ScreenName =
   | "home"
   | "friends"
+  | "pet"
   | "chat"
   | "settings"
   | "guidelines"
   | "auth"
   | "admin";
 
-export type ModalName = "trial" | "report" | "rechat" | null;
+export type ModalName = "trial" | "report" | "rechat" | "language" | null;
 export type CharacterDraft = {
   id: string;
   name: string;

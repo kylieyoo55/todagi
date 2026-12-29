@@ -1,9 +1,16 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isRegionFilter, isSupportedLanguage } from "./config";
 import { DEFAULT_PREFERENCES, type AppData } from "./types";
 
 const APP_DATA_KEY = "todagi.app-data.v1";
 const GUEST_ID_KEY = "todagi.guest-id.v1";
 const GUEST_BACKUP_KEY = "todagi.guest-backup.v1";
+const SESSION_KEY = "todagi.session.v1";
+
+export interface SessionState {
+  screen: string;
+  activeRelationshipId: string | null;
+}
 
 function isAppData(value: unknown): value is AppData {
   if (!value || typeof value !== "object") return false;
@@ -18,7 +25,10 @@ function isAppData(value: unknown): value is AppData {
     (preferences.ageGroup === "teen" ||
       preferences.ageGroup === "twenties" ||
       preferences.ageGroup === "forties") &&
-    (preferences.language === "ko" || preferences.language === "en") &&
+    isSupportedLanguage(preferences.language) &&
+    isSupportedLanguage(preferences.chatLanguage) &&
+    typeof preferences.showTranslationHint === "boolean" &&
+    isRegionFilter(preferences.regionFilter) &&
     typeof preferences.nickname === "string" &&
     typeof preferences.autoVoice === "boolean" &&
     Array.isArray(candidate.relationships) &&
@@ -40,16 +50,36 @@ function isAppData(value: unknown): value is AppData {
 const CORRUPT_BACKUP_KEY = "todagi.app-data.corrupt-backup";
 
 /**
- * Older app versions saved data in a different shape. Fill in any missing
- * fields from defaults so an upgrade never locks the user out of the app.
+ * Older app versions saved data without chatLanguage / showTranslationHint / regionFilter.
+ * Fill in missing fields cleanly so an upgrade never resets the user's chats.
  */
 function normalizeAppData(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
   const candidate = value as Partial<AppData>;
+  const rawPrefs = (candidate.preferences ?? {}) as Partial<AppData["preferences"]>;
+  const language = isSupportedLanguage(rawPrefs.language)
+    ? rawPrefs.language
+    : DEFAULT_PREFERENCES.language;
+  const chatLanguage = isSupportedLanguage(rawPrefs.chatLanguage)
+    ? rawPrefs.chatLanguage
+    : language;
+  const regionFilter = isRegionFilter(rawPrefs.regionFilter)
+    ? rawPrefs.regionFilter
+    : DEFAULT_PREFERENCES.regionFilter;
   return {
     ...candidate,
     ownerUserId: candidate.ownerUserId ?? null,
-    preferences: { ...DEFAULT_PREFERENCES, ...(candidate.preferences ?? {}) },
+    preferences: {
+      ...DEFAULT_PREFERENCES,
+      ...rawPrefs,
+      language,
+      chatLanguage,
+      showTranslationHint:
+        typeof rawPrefs.showTranslationHint === "boolean"
+          ? rawPrefs.showTranslationHint
+          : false,
+      regionFilter,
+    },
     relationships: Array.isArray(candidate.relationships) ? candidate.relationships : [],
     pastCharacterIds: Array.isArray(candidate.pastCharacterIds)
       ? candidate.pastCharacterIds
@@ -67,8 +97,6 @@ export async function readAppData(): Promise<AppData | null> {
     parsed = null;
   }
   if (!isAppData(parsed)) {
-    // Keep a copy of the unreadable data, then start fresh instead of
-    // blocking the app on the loading screen forever.
     console.warn("Saved Todagi data was unreadable; starting with fresh data.");
     await AsyncStorage.setItem(CORRUPT_BACKUP_KEY, raw);
     await AsyncStorage.removeItem(APP_DATA_KEY);
@@ -98,7 +126,7 @@ export async function writeGuestBackup(data: AppData): Promise<void> {
 export async function readGuestBackup(): Promise<AppData | null> {
   const raw = await AsyncStorage.getItem(GUEST_BACKUP_KEY);
   if (!raw) return null;
-  const parsed: unknown = JSON.parse(raw);
+  const parsed: unknown = normalizeAppData(JSON.parse(raw));
   if (!isAppData(parsed)) throw new Error("Saved guest data is invalid.");
   return parsed;
 }
@@ -113,4 +141,28 @@ export async function getGuestId(): Promise<string> {
   const created = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   await AsyncStorage.setItem(GUEST_ID_KEY, created);
   return created;
+}
+
+export async function readSessionState(): Promise<SessionState | null> {
+  try {
+    const raw = await AsyncStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SessionState> | null;
+    if (!parsed || typeof parsed.screen !== "string") return null;
+    return {
+      screen: parsed.screen,
+      activeRelationshipId:
+        typeof parsed.activeRelationshipId === "string" ? parsed.activeRelationshipId : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function writeSessionState(state: SessionState): Promise<void> {
+  try {
+    await AsyncStorage.setItem(SESSION_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors for session resume hint
+  }
 }

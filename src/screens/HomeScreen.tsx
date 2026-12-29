@@ -1,11 +1,22 @@
 import { ScrollView, Text, View } from "react-native";
-import { Photo } from "../components/Photo";
 import type { TranslationKey } from "../../lib/i18n";
+import type { RegionFilter } from "../../lib/types";
 import { CharacterCard } from "../components/CharacterCard";
+import { ChoicePill } from "../components/ChoicePill";
+import { Photo } from "../components/Photo";
 import { Pill } from "../components/Pill";
 import { useAppContext } from "../state/AppContext";
 import { styles } from "../styles";
 import { Footer } from "./Footer";
+
+const REGION_OPTIONS: Array<[RegionFilter, TranslationKey]> = [
+  ["all", "regionAll"],
+  ["kr", "regionKr"],
+  ["jp", "regionJp"],
+  ["zh", "regionZh"],
+  ["id", "regionId"],
+  ["es", "regionEs"],
+];
 
 export function HomeScreen() {
   const {
@@ -19,6 +30,7 @@ export function HomeScreen() {
     scrollRef,
     characters,
     text,
+    patchPreferences,
     startFriend,
   } = useAppContext();
   return (
@@ -66,15 +78,23 @@ export function HomeScreen() {
       <View style={[styles.friendsSection, wide && styles.friendsSectionWide]}>
         <Text style={styles.sectionTitle}>{text("friendsTitle")}</Text>
         <Text style={[styles.sectionSub, styles.friendsSectionSub]}>{text("friendsSub")}</Text>
+        <View style={styles.filterRow}>
+          {REGION_OPTIONS.map(([value, labelKey]) => (
+            <ChoicePill
+              key={value}
+              label={text(labelKey)}
+              active={data.preferences.regionFilter === value}
+              onPress={() => patchPreferences({ regionFilter: value })}
+            />
+          ))}
+        </View>
         {isAdmin ? <Text style={styles.adminNotice}>{text("adminNoLimits")}</Text> : null}
-        <View style={styles.characterGrid}>
+        <View style={[styles.characterGrid, wide && styles.characterGridWide]}>
           {characters.map((character, index) => {
             const relationship = data.relationships.find(
               (item) => item.characterId === character.id,
             );
             const active = relationship?.status === "confirmed";
-            // Admins have no limit. Everyone else: once two friends are kept,
-            // every other friend is greyed out until one is removed.
             const locked = !isAdmin && confirmedFriendCount >= 2 && !active;
             return (
               <CharacterCard

@@ -1,8 +1,9 @@
 import { Pressable, Text, View } from "react-native";
+import { LANGUAGE_META } from "../../lib/config";
 import { NavButton } from "../components/NavButton";
 import { Pill } from "../components/Pill";
-import { useAppContext } from "../state/AppContext";
 import { TodagiLogo } from "../components/icons/TodagiLogo";
+import { useAppContext } from "../state/AppContext";
 import { styles } from "../styles";
 
 export function Header() {
@@ -11,14 +12,15 @@ export function Header() {
     compactHeader,
     screen,
     setScreen,
+    setModal,
     authUser,
     isAdmin,
     lang,
     text,
-    patchPreferences,
     leaveChat,
     logOut,
   } = useAppContext();
+  const meta = LANGUAGE_META[lang];
   return (
     <View style={[styles.header, compactHeader && styles.headerCompact, wide && styles.headerWide]}>
       <Pressable style={styles.brand} onPress={() => setScreen("home")}>
@@ -28,7 +30,10 @@ export function Header() {
       {wide ? (
         <View style={styles.desktopNav}>
           <NavButton label={text("findFriends")} active={screen === "home"} onPress={() => setScreen("home")} />
-          <NavButton label={text("myFriends")} active={screen === "friends"}             onPress={leaveChat} />
+          <NavButton label={text("myFriends")} active={screen === "friends"} onPress={leaveChat} />
+          {isAdmin && lang === "ko" ? (
+            <NavButton label={text("petTab")} active={screen === "pet"} onPress={() => setScreen("pet")} />
+          ) : null}
           <NavButton label={text("guidelines")} active={screen === "guidelines"} onPress={() => setScreen("guidelines")} />
           <NavButton label={text("settings")} active={screen === "settings"} onPress={() => setScreen("settings")} />
           {isAdmin ? <NavButton label={text("admin")} active={screen === "admin"} onPress={() => setScreen("admin")} /> : null}
@@ -37,13 +42,12 @@ export function Header() {
       <View style={styles.headerActions}>
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel={text("selectLanguage")}
           style={[styles.languageButton, compactHeader && styles.languageButtonCompact]}
-          onPress={() => patchPreferences({ language: lang === "ko" ? "en" : "ko" })}
+          onPress={() => setModal("language")}
         >
           <Text style={styles.languageText}>
-            {compactHeader
-              ? lang === "ko" ? "KO · EN" : "EN · KO"
-              : lang === "ko" ? "한국어 · EN" : "EN · 한국어"}
+            {compactHeader ? `🌐 ${meta.shortLabel}` : `🌐 ${meta.nativeLabel}`}
           </Text>
         </Pressable>
         {!authUser ? (

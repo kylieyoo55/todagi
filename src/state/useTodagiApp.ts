@@ -1,24 +1,60 @@
+import { onAuthStateChanged } from "firebase/auth";
 import { Image } from "expo-image";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, type ScrollViewInstance, useWindowDimensions } from "react-native";
 import { CHARACTERS, localizeCharacter } from "../../lib/characters";
+import { ENABLE_VOICE_FOR_ALL } from "../../lib/config";
+import {
+  auth,
+  clearCloudMemory,
+  cloudFunctionsConfigured,
+  confirmCloudFriend,
+  createCloudRelationship,
+  deleteCloudAccount,
+  endCloudRelationship,
+  ensureConsentAfterLogin,
+  firebaseConfigured,
+  getIsAdmin,
+  loadCloudData,
+  loadCloudProfile,
+  loadEditableCharacterContent,
+  migrateGuestData,
+  pauseCloudTrial,
+  resumeCloudTrial,
+  seedCharactersToCloud,
+  sendChatRequest,
+  signOutUser,
+  submitCloudReport,
+  syncProfilePreferences,
+} from "../../lib/firebase";
 import { t, type TranslationKey } from "../../lib/i18n";
 import { classifySafetyMessage, SAFETY_REPLIES } from "../../lib/safety";
-import { clearGuestBackup, getGuestId, readAppData, readGuestBackup, writeAppData, writeGuestBackup } from "../../lib/storage";
-import { confirmCloudFriend, createCloudRelationship, ensureConsentAfterLogin, getIsAdmin, loadCloudData, loadEditableCharacterContent, migrateGuestData, pauseCloudTrial, readableFunctionError, resumeCloudTrial, sendChatRequest, supabase } from "../../lib/supabase";
-import { type AgeGroup, type AppData, type Character, DEFAULT_PREFERENCES, type Gender, type Message, type Relationship } from "../../lib/types";
+import {
+  clearGuestBackup,
+  getGuestId,
+  readAppData,
+  readGuestBackup,
+  readSessionState,
+  writeAppData,
+  writeGuestBackup,
+  writeSessionState,
+} from "../../lib/storage";
+import {
+  type AgeGroup,
+  type AppData,
+  type Character,
+  DEFAULT_PREFERENCES,
+  type Gender,
+  type Message,
+  type Relationship,
+} from "../../lib/types";
 import type { ModalName, ScreenName } from "./appTypes";
 import { useAuth } from "./useAuth";
 import { useCharacterEditor } from "./useCharacterEditor";
 import { useConversationMemory } from "./useConversationMemory";
 import { useVoice } from "./useVoice";
 
-/**
- * All of Todagi's app state, side effects and actions. Screens read these
- * through useAppContext() instead of receiving dozens of props.
- */
-/** How long the friend appears to be typing before a reply shows up. */
-const TYPING_DELAY_MS = 4000;
+const TYPING_DELAY_MS = 2200;
 
 export function useTodagiApp() {
   const { width } = useWindowDimensions();
@@ -37,6 +73,7 @@ export function useTodagiApp() {
   const [characterCatalog, setCharacterCatalog] = useState<Character[]>(CHARACTERS);
   const [characterRowsLoaded, setCharacterRowsLoaded] = useState(false);
   const [characterRowIds, setCharacterRowIds] = useState<string[]>([]);
+  const [seedingCharacters, setSeedingCharacters] = useState(false);
   const [adminGender, setAdminGender] = useState<Gender>("male");
   const [adminAgeGroup, setAdminAgeGroup] = useState<AgeGroup>("teen");
   const [activeRelationshipId, setActiveRelationshipId] = useState<string | null>(null);
@@ -49,7 +86,6 @@ export function useTodagiApp() {
     const timer = setTimeout(() => setNotice(""), 4000);
     return () => clearTimeout(timer);
   }, [notice]);
-  /** Users see only a friendly message; the technical error goes to the console. */
   const showError = (error: unknown, key: TranslationKey = "error") => {
     console.error(error);
     setNotice(text(key));
@@ -57,8 +93,10 @@ export function useTodagiApp() {
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState("");
   const [tick, setTick] = useState(Date.now());
-  const [authUser, setAuthUser] = useState<{ id: string; email?: string } | null>(null);
+  const [authUser, setAuthUser] = useState<{ id: string; email?: string | null } | null>(null);
+  const [authChecked, setAuthChecked] = useState(!auth);
   const [isAdmin, setIsAdmin] = useState(false);
+  const returnScreenRef = useRef<ScreenName>("home");
   const [reportReason, setReportReason] = useState<TranslationKey>("inappropriate");
   const [reportMessageId, setReportMessageId] = useState<string | null>(null);
   const [guestId, setGuestId] = useState("");
@@ -66,11 +104,12 @@ export function useTodagiApp() {
   const [gateStep, setGateStep] = useState<0 | 1 | 2>(0);
 
   const lang = data.preferences.language;
-  const activeRelationship =
-    data.relationships.find((relationship) => relationship.id === activeRelationshipId) ??
-    null;
+  const chatLang = data.preferences.chatLanguage;
+  const canUseVoice = isAdmin || ENABLE_VOICE_FOR_ALL;
 
-  // Characters as shown to the user, in the chosen language.
+  const activeRelationship =
+    data.relationships.find((relationship) => relationship.id === activeRelationshipId) ?? null;
+
   const displayCharacterCatalog = useMemo(
     () => characterCatalog.map((character) => localizeCharacter(character, lang)),
     [characterCatalog, lang],
@@ -81,15 +120,66 @@ export function useTodagiApp() {
   const confirmedFriendCount = data.relationships.filter(
     (relationship) => relationship.status === "confirmed",
   ).length;
-  const characters = useMemo(
-    () =>
-      displayCharacterCatalog.filter(
-        (character) =>
-          character.gender === data.preferences.gender &&
-          character.ageGroup === data.preferences.ageGroup,
-      ),
-    [displayCharacterCatalog, data.preferences.ageGroup, data.preferences.gender],
+
+  const characters = useMemo(() => {
+    const publicCatalog = displayCharacterCatalog.filter((c) => !c.adminOnly);
+    const region = data.preferences.regionFilter;
+    if (region === "all") {
+      const exact = publicCatalog.filter(
+        (c) => c.gender === data.preferences.gender && c.ageGroup === data.preferences.ageGroup,
+      );
+      return exact.length > 0 ? exact : publicCatalog;
+    }
+    if (region === "kr") {
+      return publicCatalog.filter(
+        (c) =>
+          c.regionPack === "kr" &&
+          c.gender === data.preferences.gender &&
+          c.ageGroup === data.preferences.ageGroup,
+      );
+    }
+    // Global packs have 4 characters per region (even count), sorting preference matches first.
+    return [...publicCatalog]
+      .filter((c) => c.regionPack === region)
+      .sort((a, b) => {
+        const aScore =
+          (a.gender === data.preferences.gender ? 1 : 0) +
+          (a.ageGroup === data.preferences.ageGroup ? 1 : 0);
+        const bScore =
+          (b.gender === data.preferences.gender ? 1 : 0) +
+          (b.ageGroup === data.preferences.ageGroup ? 1 : 0);
+        return bScore - aScore;
+      });
+  }, [
+    displayCharacterCatalog,
+    data.preferences.ageGroup,
+    data.preferences.gender,
+    data.preferences.regionFilter,
+  ]);
+
+  const petCharacters = useMemo(
+    () => (isAdmin && lang === "ko" ? displayCharacterCatalog.filter((c) => c.isPet) : []),
+    [displayCharacterCatalog, isAdmin, lang],
   );
+
+  useEffect(() => {
+    if (screen !== "auth") {
+      returnScreenRef.current = screen;
+    }
+  }, [screen]);
+
+  useEffect(() => {
+    if (!ready || screen === "auth") return;
+    void writeSessionState({ screen, activeRelationshipId });
+  }, [ready, screen, activeRelationshipId]);
+
+  useEffect(() => {
+    if (!authChecked) return;
+    if (screen === "pet" && (!isAdmin || lang !== "ko")) {
+      setScreen("home");
+    }
+  }, [authChecked, isAdmin, lang, screen]);
+
   const elapsedSeconds = activeRelationship
     ? (activeRelationship.trialSecondsUsed ??
         Math.max(0, Math.floor((tick - activeRelationship.startedAt) / 1000))) +
@@ -104,17 +194,24 @@ export function useTodagiApp() {
     !isAdmin &&
     remainingSeconds === 0;
 
-
   const text = (key: TranslationKey) => t(lang, key);
 
-  const auth = useAuth({
+  const authHooks = useAuth({
     text,
     setBusy,
     setNotice,
-    setScreen,
     setAuthUser,
     setIsAdmin,
     pendingContinuationCharacterId,
+    onAuthSuccess: () => {
+      patchPreferences({ gateDone: true });
+      const target = returnScreenRef.current;
+      if (target === "chat" && !activeRelationshipId) {
+        setScreen("home");
+      } else {
+        setScreen(target === "auth" ? "home" : target);
+      }
+    },
   });
   const characterEditor = useCharacterEditor({
     characterCatalog,
@@ -132,16 +229,17 @@ export function useTodagiApp() {
     stopSpeaking,
   } = useVoice({
     screen,
-    guestId,
-    lang,
+    canUseVoice,
+    chatLang,
     text,
     setNotice,
     setDraft,
     canStartRecording: () => !busy && !trialExpired,
   });
+
   useConversationMemory({
     data,
-    lang,
+    chatLang,
     guestId,
     screen,
     activeRelationshipId,
@@ -156,17 +254,41 @@ export function useTodagiApp() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([readAppData(), getGuestId()])
-      .then(([saved, id]) => {
+    const validScreens: ScreenName[] = [
+      "home",
+      "chat",
+      "friends",
+      "pet",
+      "settings",
+      "guidelines",
+      "admin",
+    ];
+    Promise.all([readAppData(), getGuestId(), readSessionState()])
+      .then(([saved, id, session]) => {
         if (!active) return;
         if (saved) setData(saved);
+        if (saved && session) {
+          const matchedRel =
+            session.activeRelationshipId &&
+            saved.relationships.some((r) => r.id === session.activeRelationshipId)
+              ? session.activeRelationshipId
+              : null;
+          if (matchedRel) {
+            setActiveRelationshipId(matchedRel);
+          }
+          if (validScreens.includes(session.screen as ScreenName)) {
+            if (session.screen === "chat" && !matchedRel) {
+              setScreen("home");
+            } else {
+              setScreen(session.screen as ScreenName);
+            }
+          }
+        }
         setGuestId(id);
         setReady(true);
       })
       .catch((error: unknown) => {
         if (!active) return;
-        // Never leave the user stuck on the loading screen: open the app with
-        // fresh local data and explain what happened.
         console.error("Boot failed", error);
         setGuestId(`${Date.now()}-${Math.random().toString(36).slice(2)}`);
         setBootError(error instanceof Error ? error.message : "Could not load saved data.");
@@ -180,14 +302,14 @@ export function useTodagiApp() {
 
   useEffect(() => {
     let active = true;
-    if (!supabase) {
+    if (!firebaseConfigured) {
       setCharacterRowsLoaded(true);
       return () => {
         active = false;
       };
     }
 
-    loadEditableCharacterContent()
+    loadEditableCharacterContent(isAdmin)
       .then((records) => {
         if (!active) return;
         const contentById = new Map(records.map((record) => [record.id, record]));
@@ -199,7 +321,9 @@ export function useTodagiApp() {
               ? {
                   ...character,
                   ...content,
-                  voice: `${content.gender}-${character.ageGroup}`,
+                  ageGroup: content.ageGroup ?? character.ageGroup,
+                  regionPack: content.regionPack ?? character.regionPack,
+                  voice: content.voiceId ?? `${content.gender}-${content.ageGroup ?? character.ageGroup}`,
                   photo: content.photoUrl ? { uri: content.photoUrl } : character.photo,
                 }
               : character;
@@ -207,7 +331,7 @@ export function useTodagiApp() {
         );
       })
       .catch((error: unknown) => {
-        if (active) showError(error);
+        if (active) console.warn("Could not load Firestore characters:", error);
       })
       .finally(() => {
         if (active) setCharacterRowsLoaded(true);
@@ -216,27 +340,8 @@ export function useTodagiApp() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isAdmin]);
 
-  useEffect(() => {
-    if (!ready || data.preferences.gateDone || gateStep !== 2 || screen === "auth") return;
-    const photoUrls = characters.slice(0, 4).flatMap((character) =>
-      character.photoUrl ? [character.photoUrl] : [],
-    );
-    if (photoUrls.length === 0) return;
-
-    const timer = setTimeout(() => {
-      void Image.prefetch(photoUrls, "memory-disk")
-        .then((success) => {
-          if (!success) console.warn("Some friend photos could not be prefetched.");
-        })
-        .catch((error: unknown) => console.warn("Friend photo prefetch failed:", error));
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [ready, data.preferences.gateDone, gateStep, screen, characters]);
-
-  // Every launch: warm the image cache for all friend photos so they appear
-  // without the logo placeholder. Public photo URLs are stable, so the cache is reused.
   useEffect(() => {
     if (!ready) return;
     const allPhotoUrls = characters.flatMap((character) =>
@@ -260,103 +365,91 @@ export function useTodagiApp() {
   }, [data, ready]);
 
   useEffect(() => {
-    if (!supabase) return;
-    let mounted = true;
-    supabase.auth
-      .getSession()
-      .then(async ({ data: result, error }) => {
-        if (error) throw error;
-        if (!mounted || !result.session?.user) return;
-        const user = result.session.user;
-        setAuthUser({ id: user.id, email: user.email });
-        setIsAdmin(await getIsAdmin(user.id));
-      })
-      .catch((error: unknown) => {
-        if (mounted) showError(error);
-      });
-    const { data: subscription } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        const user = session?.user;
-        setAuthUser(user ? { id: user.id, email: user.email } : null);
-        if (!user) {
-          setIsAdmin(false);
-          return;
-        }
-        void getIsAdmin(user.id)
-          .then(setIsAdmin)
-          .catch((error: unknown) =>
-            showError(error),
-          );
-        // Defer: Supabase must not be called inside the auth callback itself.
-        setTimeout(() => {
-          void ensureConsentAfterLogin(user.id)
-            .then((hasConsent) => {
-              if (!hasConsent) setScreen("auth");
-            })
-            .catch((error: unknown) =>
-              showError(error),
-            );
-        }, 0);
-      },
-    );
-    return () => {
-      mounted = false;
-      subscription.subscription.unsubscribe();
-    };
+    if (!auth) {
+      setAuthChecked(true);
+      return;
+    }
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user ? { id: user.uid, email: user.email } : null);
+      if (!user) {
+        setIsAdmin(false);
+        setAuthChecked(true);
+        return;
+      }
+      // Returning signed-in users should never be bounced back to initial onboarding.
+      setData((current) =>
+        current.preferences.gateDone
+          ? current
+          : { ...current, preferences: { ...current.preferences, gateDone: true } },
+      );
+      void getIsAdmin(user)
+        .then((admin) => setIsAdmin(admin))
+        .catch((error: unknown) => showError(error))
+        .finally(() => setAuthChecked(true));
+      void ensureConsentAfterLogin(user.uid)
+        .then((hasConsent) => {
+          if (!hasConsent) setScreen("auth");
+        })
+        .catch((error: unknown) => showError(error));
+    });
+    return () => unsubscribe();
   }, []);
 
   useEffect(() => {
-    if (!ready || !authUser || !supabase) return;
+    if (!ready || !authUser || !firebaseConfigured) return;
     let active = true;
     const sync = async () => {
       try {
-        let cloud = await loadCloudData();
+        const [initialCloud, profile] = await Promise.all([
+          loadCloudData(authUser.id),
+          loadCloudProfile(authUser.id),
+        ]);
+        let cloud = initialCloud;
         const hasUnclaimedGuestData =
           data.ownerUserId === null &&
           (data.relationships.length > 0 || data.pastCharacterIds.length > 0);
-        if (hasUnclaimedGuestData && cloud.relationships.length === 0) {
-          // Keep a local copy first: if the transfer fails, nothing is lost and
-          // the app still switches to the account's data instead of getting
-          // stuck on guest conversations the server cannot find.
+        if (cloudFunctionsConfigured && hasUnclaimedGuestData && cloud.relationships.length === 0) {
           await writeGuestBackup(data);
           try {
-          await migrateGuestData({
-            guestId,
-            relationships: data.relationships.map((relationship) => ({
-              characterId: relationship.characterId,
-              status:
-                relationship.characterId === pendingContinuationCharacterId
-                  ? "confirmed"
-                  : relationship.status,
-              startedAt: relationship.startedAt,
-              trialSecondsUsed: relationship.trialSecondsUsed ?? 0,
-              trialActiveSince: relationship.trialActiveSince ?? null,
-              memory: relationship.memory,
-              messages: relationship.messages.map((message) => ({
-                role: message.role,
-                content: message.content,
-                createdAt: message.createdAt,
+            await migrateGuestData({
+              guestId,
+              relationships: data.relationships.map((r) => ({
+                characterId: r.characterId,
+                status:
+                  r.characterId === pendingContinuationCharacterId ? "confirmed" : r.status,
+                startedAt: r.startedAt,
+                trialSecondsUsed: r.trialSecondsUsed ?? 0,
+                trialActiveSince: r.trialActiveSince ?? null,
+                memory: r.memory,
+                messages: r.messages.map((m) => ({
+                  role: m.role,
+                  content: m.content,
+                  hint: m.hint,
+                  createdAt: m.createdAt,
+                })),
               })),
-            })),
-            pastCharacterIds: data.pastCharacterIds,
-          });
-          await clearGuestBackup();
-          cloud = await loadCloudData();
+              pastCharacterIds: data.pastCharacterIds,
+            });
+            await clearGuestBackup();
+            cloud = await loadCloudData(authUser.id);
           } catch (migrationError) {
             setNotice(
               migrationError instanceof Error ? migrationError.message : text("guestKeptLocally"),
             );
           }
-        } else if (hasUnclaimedGuestData && cloud.relationships.length > 0) {
+        } else if (
+          cloudFunctionsConfigured &&
+          hasUnclaimedGuestData &&
+          cloud.relationships.length > 0
+        ) {
           await writeGuestBackup(data);
           if (pendingContinuationCharacterId) {
             const existing = cloud.relationships.find(
-              (relationship) =>
-                relationship.characterId === pendingContinuationCharacterId,
+              (r) => r.characterId === pendingContinuationCharacterId,
             );
             if (existing?.status === "trial") {
               await confirmCloudFriend(existing.id);
-              cloud = await loadCloudData();
+              cloud = await loadCloudData(authUser.id);
             } else if (!existing) {
               setNotice(text("trialKeptLocally"));
             }
@@ -365,17 +458,43 @@ export function useTodagiApp() {
           }
         }
         if (!active) return;
-        setData((current) => ({
-          ...current,
-          ownerUserId: authUser.id,
-          relationships: cloud.relationships,
-          pastCharacterIds: cloud.pastCharacterIds,
-        }));
+        setData((current) => {
+          const cloudByChar = new Set(cloud.relationships.map((r) => r.characterId));
+          const keptLocal = current.relationships.filter(
+            (r) => !cloudByChar.has(r.characterId),
+          );
+          return {
+            ...current,
+            ownerUserId: authUser.id,
+            preferences: {
+              ...current.preferences,
+              gateDone: true,
+              ...(profile?.nickname && !current.preferences.nickname
+                ? { nickname: profile.nickname }
+                : {}),
+              ...(profile?.uiLocale && !current.preferences.gateDone
+                ? { language: profile.uiLocale }
+                : {}),
+              ...(profile?.preferredChatLang && !current.preferences.gateDone
+                ? { chatLanguage: profile.preferredChatLang }
+                : {}),
+              ...(typeof profile?.showTranslationHint === "boolean" && !current.preferences.gateDone
+                ? { showTranslationHint: profile.showTranslationHint }
+                : {}),
+              ...(typeof profile?.autoVoice === "boolean" && !current.preferences.gateDone
+                ? { autoVoice: profile.autoVoice }
+                : {}),
+            },
+            relationships: [...cloud.relationships, ...keptLocal],
+            pastCharacterIds: Array.from(
+              new Set([...current.pastCharacterIds, ...cloud.pastCharacterIds]),
+            ),
+          };
+        });
         if (pendingContinuationCharacterId) {
           const continuation = cloud.relationships.find(
-            (relationship) =>
-              relationship.characterId === pendingContinuationCharacterId &&
-              relationship.status === "confirmed",
+            (r) =>
+              r.characterId === pendingContinuationCharacterId && r.status === "confirmed",
           );
           if (continuation) {
             setActiveRelationshipId(continuation.id);
@@ -387,7 +506,7 @@ export function useTodagiApp() {
           }
         }
       } catch (error) {
-        if (active) showError(error);
+        if (active) console.warn("Cloud sync error:", error);
       }
     };
     void sync();
@@ -419,9 +538,7 @@ export function useTodagiApp() {
     setModal("trial");
   }, [activeRelationship?.id, activeRelationship?.status, screen, trialExpired]);
 
-  function patchPreferences(
-    patch: Partial<AppData["preferences"]>,
-  ) {
+  function patchPreferences(patch: Partial<AppData["preferences"]>) {
     setData((current) => ({
       ...current,
       preferences: { ...current.preferences, ...patch },
@@ -431,6 +548,15 @@ export function useTodagiApp() {
   async function savePreferences() {
     try {
       await writeAppData(data);
+      if (authUser && firebaseConfigured) {
+        await syncProfilePreferences({
+          nickname: data.preferences.nickname,
+          uiLocale: data.preferences.language,
+          preferredChatLang: data.preferences.chatLanguage,
+          showTranslationHint: data.preferences.showTranslationHint,
+          autoVoice: data.preferences.autoVoice,
+        });
+      }
       setNotice(text("saved"));
     } catch (error) {
       showError(error);
@@ -449,7 +575,15 @@ export function useTodagiApp() {
     }));
   }
 
+  function clearMemory(relationshipId: string) {
+    updateRelationship(relationshipId, (item) => ({ ...item, memory: "" }));
+    if (authUser && firebaseConfigured) {
+      void clearCloudMemory(relationshipId).catch((error: unknown) => showError(error));
+    }
+  }
+
   async function startFriend(character: Character, confirmedRechat = false) {
+    if (character.adminOnly && !isAdmin) return;
     const existing = data.relationships.find(
       (relationship) => relationship.characterId === character.id,
     );
@@ -467,8 +601,8 @@ export function useTodagiApp() {
         setBusy(true);
         try {
           const resumedAt =
-            authUser && supabase
-              ? await resumeCloudTrial(existing.id)
+            authUser && cloudFunctionsConfigured
+              ? await resumeCloudTrial(existing.id).catch(() => Date.now())
               : Date.now();
           updateRelationship(existing.id, (relationship) => ({
             ...relationship,
@@ -477,12 +611,9 @@ export function useTodagiApp() {
               Math.max(0, Math.floor((Date.now() - relationship.startedAt) / 1000)),
             trialActiveSince: resumedAt,
           }));
-        } catch (error) {
-          showError(error);
+        } finally {
           setBusy(false);
-          return;
         }
-        setBusy(false);
       }
       setActiveRelationshipId(existing.id);
       setScreen("chat");
@@ -493,64 +624,90 @@ export function useTodagiApp() {
       setModal("rechat");
       return;
     }
+    const rawCharacter =
+      characterCatalog.find((item) => item.id === character.id) ?? character;
+    const effectiveChatLang = rawCharacter.isPet ? "ko" : chatLang;
+    const greetingInChatLang = localizeCharacter(rawCharacter, effectiveChatLang).bio;
+
+    const createLocalRelationship = (): Relationship => {
+      const id = `local-${Date.now()}-${character.id}`;
+      const now = Date.now();
+      return {
+        id,
+        characterId: character.id,
+        status: "trial",
+        startedAt: now,
+        trialSecondsUsed: 0,
+        trialActiveSince: now,
+        messages: [
+          {
+            id: `${id}-intro`,
+            role: "assistant",
+            content: greetingInChatLang,
+            createdAt: now,
+          },
+        ],
+        memory: "",
+      };
+    };
+
     let relationship: Relationship;
     setBusy(true);
     try {
-      if (authUser && supabase) {
-        const cloud = await createCloudRelationship(character.id);
-        relationship = {
-          id: cloud.relationship.id,
-          characterId: cloud.relationship.character_id,
-          status: cloud.relationship.status,
-          startedAt: new Date(cloud.relationship.started_at).getTime(),
-          trialSecondsUsed: cloud.relationship.trial_seconds_used,
-          trialActiveSince: cloud.relationship.trial_active_since
-            ? new Date(cloud.relationship.trial_active_since).getTime()
-            : null,
-          messages: cloud.messages.map((message) => ({
-            id: message.id,
-            role: message.role,
-            content: message.content,
-            createdAt: new Date(message.created_at).getTime(),
-          })),
-          memory: cloud.relationship.memory_note,
-        };
+      if (authUser && cloudFunctionsConfigured) {
+        try {
+          const cloud = await createCloudRelationship(
+            character.id,
+            effectiveChatLang,
+            greetingInChatLang,
+          );
+          if (cloud?.relationship?.id) {
+            relationship = {
+              id: cloud.relationship.id,
+              characterId: cloud.relationship.characterId,
+              status: cloud.relationship.status,
+              startedAt: cloud.relationship.startedAtMs,
+              trialSecondsUsed: cloud.relationship.trialSecondsUsed,
+              trialActiveSince: cloud.relationship.trialActiveSinceMs,
+              messages: cloud.messages.map((message) => ({
+                id: message.id,
+                role: message.role,
+                content: message.content,
+                hint: message.hint,
+                createdAt: message.createdAtMs,
+              })),
+              memory: cloud.relationship.memoryNote,
+            };
+          } else {
+            relationship = createLocalRelationship();
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "";
+          if (message.includes("friend_limit_reached")) {
+            showFriendLimit();
+            return;
+          }
+          console.warn("Cloud startChat failed, falling back to local chat:", error);
+          relationship = createLocalRelationship();
+        }
       } else {
-        const id = `guest-${Date.now()}-${character.id}`;
-        relationship = {
-          id,
-          characterId: character.id,
-          status: "trial",
-          startedAt: Date.now(),
-          trialSecondsUsed: 0,
-          trialActiveSince: Date.now(),
-          messages: [{
-            id: `${id}-intro`,
-            role: "assistant",
-            content: character.bio,
-            createdAt: Date.now(),
-          }],
-          memory: "",
-        };
+        relationship = createLocalRelationship();
       }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      if (message.includes("friend_limit_reached")) {
-        showFriendLimit();
-      } else {
-        showError(error, "chatUnavailable");
-      }
+    } finally {
       setBusy(false);
-      return;
     }
     setData((current) => ({
       ...current,
-      relationships: [...current.relationships, relationship],
+      relationships: [
+        ...current.relationships.filter(
+          (r) => r.id !== relationship.id && r.characterId !== relationship.characterId,
+        ),
+        relationship,
+      ],
     }));
     setActiveRelationshipId(relationship.id);
     setScreen("chat");
     setModal(null);
-    setBusy(false);
   }
 
   function leaveChat() {
@@ -569,7 +726,7 @@ export function useTodagiApp() {
         trialSecondsUsed: estimatedSecondsUsed,
         trialActiveSince: null,
       }));
-      if (authUser && supabase && estimatedSecondsUsed < 600) {
+      if (authUser && cloudFunctionsConfigured && estimatedSecondsUsed < 600) {
         void pauseCloudTrial(activeRelationship.id)
           .then((secondsUsed) =>
             updateRelationship(activeRelationship.id, (relationship) => ({
@@ -578,9 +735,7 @@ export function useTodagiApp() {
               trialActiveSince: null,
             })),
           )
-          .catch((error: unknown) =>
-            showError(error),
-          );
+          .catch((error: unknown) => showError(error));
       }
     }
     setScreen("friends");
@@ -596,42 +751,31 @@ export function useTodagiApp() {
         {
           text: text("endChat"),
           style: "destructive",
-          onPress: () => void (async () => {
-            if (authUser && supabase) {
-              const { error } = await supabase.functions.invoke("end-chat", {
-                body: { relationshipId: relationship.id },
-              });
-              if (error) {
-                console.error(error);
-                setNotice((await readableFunctionError(error)).message);
-                return;
+          onPress: () =>
+            void (async () => {
+              if (authUser && cloudFunctionsConfigured && !relationship.id.startsWith("local-")) {
+                await endCloudRelationship(relationship.id);
               }
-            }
-            setData((current) => ({
-              ...current,
-              relationships: current.relationships.filter(
-                (item) => item.id !== relationship.id,
-              ),
-              pastCharacterIds: character
-                ? Array.from(new Set([...current.pastCharacterIds, character.id]))
-                : current.pastCharacterIds,
-            }));
-            setActiveRelationshipId(null);
-            setModal(null);
-            setScreen("friends");
-          })().catch((error: unknown) =>
-            showError(error),
-          ),
+              setData((current) => ({
+                ...current,
+                relationships: current.relationships.filter(
+                  (item) => item.id !== relationship.id,
+                ),
+                pastCharacterIds: character
+                  ? Array.from(new Set([...current.pastCharacterIds, character.id]))
+                  : current.pastCharacterIds,
+              }));
+              setActiveRelationshipId(null);
+              setModal(null);
+              setScreen("friends");
+            })().catch((error: unknown) => showError(error)),
         },
       ],
       { cancelable: true },
     );
   }
 
-  function addLocalMessage(
-    relationshipId: string,
-    entries: Message[],
-  ) {
+  function addLocalMessage(relationshipId: string, entries: Message[]) {
     updateRelationship(relationshipId, (relationship) => ({
       ...relationship,
       messages: [...relationship.messages, ...entries],
@@ -658,42 +802,67 @@ export function useTodagiApp() {
     setDraft("");
     setBusy(true);
 
-    // Show the user's message right away; the friend "types" for a few
-    // seconds before the reply appears, so it never feels instant.
     const sentAt = Date.now();
     const userMessageId = `m-${sentAt}`;
-    addLocalMessage(relationshipId, [{ id: userMessageId, role: "user", content, createdAt: sentAt }]);
+    addLocalMessage(relationshipId, [
+      { id: userMessageId, role: "user", content, createdAt: sentAt },
+    ]);
     const waitForTyping = () =>
-      new Promise((resolve) => setTimeout(resolve, Math.max(0, TYPING_DELAY_MS - (Date.now() - sentAt))));
-    const addReply = (reply: string) => {
+      new Promise((resolve) =>
+        setTimeout(resolve, Math.max(0, TYPING_DELAY_MS - (Date.now() - sentAt))),
+      );
+    const addReply = (reply: string, hint?: string) => {
       const replyId = `m-${Date.now()}-a`;
       addLocalMessage(relationshipId, [
-        { id: replyId, role: "assistant", content: reply, createdAt: Date.now() },
+        { id: replyId, role: "assistant", content: reply, hint, createdAt: Date.now() },
       ]);
       return replyId;
     };
 
     try {
       let reply: string;
+      let hint: string | undefined;
+      const effectiveChatLang = character.isPet ? "ko" : chatLang;
       if (safety === "crisis" || safety === "sexual" || safety === "harmful") {
-        reply = SAFETY_REPLIES[lang][safety];
+        reply = SAFETY_REPLIES[effectiveChatLang][safety];
       } else {
-        reply = await sendChatRequest({
+        const rawChar = characterCatalog.find((item) => item.id === character.id) ?? character;
+        const result = await sendChatRequest({
           relationshipId,
           characterId: character.id,
+          character: {
+            id: rawChar.id,
+            name: rawChar.name,
+            personality: rawChar.personality,
+            bio: rawChar.bio,
+            toneGuide: rawChar.toneGuide,
+            gender: rawChar.gender,
+            ageGroup: rawChar.ageGroup,
+            regionPack: rawChar.regionPack,
+            appearance: rawChar.appearance,
+            translations: rawChar.translations,
+            isPet: rawChar.isPet,
+            adminOnly: rawChar.adminOnly,
+          },
           content,
           guestId,
           nickname: data.preferences.nickname,
-          language: lang,
+          language: effectiveChatLang,
+          uiLocale: lang,
+          showTranslationHint:
+            !character.isPet && data.preferences.showTranslationHint && effectiveChatLang !== lang,
           memory: activeRelationship.memory,
           history,
         });
+        reply = result.reply;
+        hint = result.hint;
       }
       await waitForTyping();
-      const replyId = addReply(reply);
-      if (data.preferences.autoVoice) void speakReply(replyId, reply, character);
+      const replyId = addReply(reply, hint);
+      if (canUseVoice && data.preferences.autoVoice) {
+        void speakReply(replyId, reply, character);
+      }
     } catch (error) {
-      // Take the message back out so the user can try again.
       updateRelationship(relationshipId, (item) => ({
         ...item,
         messages: item.messages.filter((message) => message.id !== userMessageId),
@@ -712,24 +881,27 @@ export function useTodagiApp() {
 
   async function submitReport(message: Message) {
     if (!activeRelationship || !activeCharacter) return;
-    if (!supabase) {
-      setNotice(text("reportNotConfigured"));
+    if (!cloudFunctionsConfigured) {
+      updateRelationship(activeRelationship.id, (relationship) => ({
+        ...relationship,
+        messages: relationship.messages.map((item) =>
+          item.id === message.id ? { ...item, reported: true } : item,
+        ),
+      }));
+      setNotice(text("reported"));
       setModal(null);
       return;
     }
     setBusy(true);
     try {
-      const { error } = await supabase.functions.invoke("report", {
-        body: {
-          relationshipId: activeRelationship.id,
-          characterId: activeCharacter.id,
-          messageId: message.id,
-          content: message.content,
-          reason: reportReason,
-          guestId,
-        },
+      await submitCloudReport({
+        relationshipId: activeRelationship.id,
+        characterId: activeCharacter.id,
+        messageId: message.id,
+        content: message.content,
+        reason: reportReason,
+        guestId,
       });
-      if (error) throw await readableFunctionError(error);
       updateRelationship(activeRelationship.id, (relationship) => ({
         ...relationship,
         messages: relationship.messages.map((item) =>
@@ -746,12 +918,11 @@ export function useTodagiApp() {
   }
 
   async function logOut() {
-    if (supabase) {
-      const { error } = await supabase.auth.signOut();
-      if (error) {
-        showError(error);
-        return;
-      }
+    try {
+      await signOutUser();
+    } catch (error) {
+      showError(error);
+      return;
     }
     setAuthUser(null);
     setIsAdmin(false);
@@ -775,6 +946,55 @@ export function useTodagiApp() {
     setScreen("home");
   }
 
+  function deleteAccount() {
+    Alert.alert(text("deleteAccount"), text("deleteAccountBody"), [
+      { text: text("close"), style: "cancel" },
+      {
+        text: text("deleteAccountConfirm"),
+        style: "destructive",
+        onPress: () =>
+          void (async () => {
+            setBusy(true);
+            try {
+              if (cloudFunctionsConfigured) {
+                await deleteCloudAccount();
+              } else {
+                await signOutUser();
+              }
+              setAuthUser(null);
+              setIsAdmin(false);
+              setData({
+                ownerUserId: null,
+                preferences: DEFAULT_PREFERENCES,
+                relationships: [],
+                pastCharacterIds: [],
+              });
+              setActiveRelationshipId(null);
+              setScreen("home");
+            } catch (error) {
+              showError(error);
+            } finally {
+              setBusy(false);
+            }
+          })(),
+      },
+    ]);
+  }
+
+  async function seedCharacters() {
+    if (!isAdmin || !firebaseConfigured || seedingCharacters) return;
+    setSeedingCharacters(true);
+    try {
+      const count = await seedCharactersToCloud(characterCatalog);
+      setCharacterRowIds(characterCatalog.map((c) => c.id));
+      setNotice(`${count}명 등록 완료`);
+    } catch (error) {
+      showError(error);
+    } finally {
+      setSeedingCharacters(false);
+    }
+  }
+
   async function finishTrial(keepTalking: boolean) {
     if (!activeRelationship || busy) return;
     if (keepTalking) {
@@ -783,37 +1003,37 @@ export function useTodagiApp() {
         showFriendLimit();
         return;
       }
-      if (!authUser || !supabase) {
+      if (!authUser || !firebaseConfigured) {
         setPendingContinuationCharacterId(activeRelationship.characterId);
         setModal(null);
         setScreen("auth");
         return;
       }
-      setBusy(true);
-      try {
-        if (authUser && supabase) {
+      if (authUser && cloudFunctionsConfigured && !activeRelationship.id.startsWith("local-")) {
+        setBusy(true);
+        try {
           await confirmCloudFriend(activeRelationship.id);
+        } catch (error) {
+          showError(error);
+          setBusy(false);
+          return;
+        } finally {
+          setBusy(false);
         }
-        updateRelationship(activeRelationship.id, (relationship) => ({
-          ...relationship,
-          status: "confirmed",
-        }));
-        setModal(null);
-      } catch (error) {
-        showError(error);
-      } finally {
-        setBusy(false);
       }
+      updateRelationship(activeRelationship.id, (relationship) => ({
+        ...relationship,
+        status: "confirmed",
+        trialActiveSince: null,
+      }));
+      setModal(null);
       return;
     }
 
     setBusy(true);
     try {
-      if (authUser && supabase) {
-        const { error } = await supabase.functions.invoke("end-chat", {
-          body: { relationshipId: activeRelationship.id },
-        });
-        if (error) throw await readableFunctionError(error);
+      if (authUser && cloudFunctionsConfigured && !activeRelationship.id.startsWith("local-")) {
+        await endCloudRelationship(activeRelationship.id);
       }
       const character = characterCatalog.find(
         (item) => item.id === activeRelationship.characterId,
@@ -838,7 +1058,7 @@ export function useTodagiApp() {
   }
 
   return {
-    ...auth,
+    ...authHooks,
     ...characterEditor,
     width,
     wide,
@@ -859,6 +1079,8 @@ export function useTodagiApp() {
     setCharacterRowsLoaded,
     characterRowIds,
     setCharacterRowIds,
+    seedingCharacters,
+    seedCharacters,
     adminGender,
     setAdminGender,
     adminAgeGroup,
@@ -884,6 +1106,7 @@ export function useTodagiApp() {
     authUser,
     setAuthUser,
     isAdmin,
+    canUseVoice,
     setIsAdmin,
     reportReason,
     setReportReason,
@@ -896,10 +1119,12 @@ export function useTodagiApp() {
     gateStep,
     setGateStep,
     lang,
+    chatLang,
     activeRelationship,
     activeCharacter,
     confirmedFriendCount,
     characters,
+    petCharacters,
     elapsedSeconds,
     remainingSeconds,
     trialExpired,
@@ -908,6 +1133,7 @@ export function useTodagiApp() {
     patchPreferences,
     savePreferences,
     updateRelationship,
+    clearMemory,
     startFriend,
     leaveChat,
     leaveFriend,
@@ -918,6 +1144,7 @@ export function useTodagiApp() {
     sendMessage,
     submitReport,
     logOut,
+    deleteAccount,
     finishTrial,
   };
 }

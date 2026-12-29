@@ -1,8 +1,8 @@
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import { type Dispatch, type SetStateAction, useState } from "react";
+import { saveEditableCharacterContent, uploadCharacterPhoto } from "../../lib/firebase";
 import type { TranslationKey } from "../../lib/i18n";
-import { saveEditableCharacterContent, uploadCharacterPhoto } from "../../lib/supabase";
 import type { Character } from "../../lib/types";
 import type { CharacterDraft } from "./appTypes";
 
@@ -26,9 +26,8 @@ export function useCharacterEditor({
   const [editingCharacterId, setEditingCharacterId] = useState<string | null>(null);
   const [savingCharacterId, setSavingCharacterId] = useState<string | null>(null);
 
-  const editingCharacter = characterCatalog.find(
-    (character) => character.id === editingCharacterId,
-  ) ?? null;
+  const editingCharacter =
+    characterCatalog.find((character) => character.id === editingCharacterId) ?? null;
   const editingCharacterDraft = editingCharacter
     ? characterDrafts[editingCharacter.id] ?? {
         id: editingCharacter.id,
@@ -101,8 +100,6 @@ export function useCharacterEditor({
           photoAsset.mimeType && supportedTypes.includes(photoAsset.mimeType)
             ? photoAsset.mimeType
             : "image/jpeg";
-        // Store a small JPEG instead of the full camera photo, so it loads fast
-        // for every user. GIFs are left alone to keep their animation.
         let uri = photoAsset.uri;
         if (contentType !== "image/gif" && photoAsset.width > PHOTO_MAX_WIDTH) {
           const resized = await ImageManipulator.manipulate(photoAsset.uri)
@@ -124,6 +121,9 @@ export function useCharacterEditor({
         bio: draft.bio.trim(),
         toneGuide: draft.toneGuide.trim(),
         photoUrl,
+        ageGroup: character.ageGroup,
+        regionPack: character.regionPack,
+        translations: character.translations,
       };
       await saveEditableCharacterContent(saved);
       setCharacterCatalog((current) =>

@@ -58,17 +58,15 @@ export function CharacterCard({
           <Text style={styles.muted}>{character.personality}</Text>
         </View>
       ) : null}
-      {wide ? photo : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${character.name}, ${chatLabel}`}
-          disabled={busy || locked}
-          onPress={onStart}
-          style={styles.mobilePhotoPressable}
-        >
-          {photo}
-        </Pressable>
-      )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${character.name}, ${chatLabel}`}
+        disabled={busy || locked}
+        onPress={onStart}
+        style={styles.mobilePhotoPressable}
+      >
+        {photo}
+      </Pressable>
       {wide ? (
         <>
           <Text style={styles.cardBio}>{character.bio}</Text>

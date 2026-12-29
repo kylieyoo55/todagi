@@ -1,4 +1,4 @@
-import { ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { Photo } from "../components/Photo";
 import { EmptyState } from "../components/EmptyState";
 import { PageHeading } from "../components/PageHeading";
@@ -15,12 +15,18 @@ export function FriendsScreen() {
     displayCharacterCatalog,
     setActiveRelationshipId,
     isAdmin,
+    lang,
     text,
     leaveFriend,
   } = useAppContext();
-  const confirmedRelationships = data.relationships.filter(
-    (relationship) => relationship.status === "confirmed",
-  );
+  const confirmedRelationships = data.relationships.filter((relationship) => {
+    if (relationship.status !== "confirmed") return false;
+    const character = displayCharacterCatalog.find((item) => item.id === relationship.characterId);
+    if (!character) return false;
+    if (character.adminOnly && !isAdmin) return false;
+    if (character.isPet && (!isAdmin || lang !== "ko")) return false;
+    return true;
+  });
   if (confirmedRelationships.length === 0) {
     return (
       <EmptyState
@@ -34,14 +40,23 @@ export function FriendsScreen() {
   return (
     <ScrollView contentContainerStyle={[styles.page, wide && styles.pageWide]}>
       <PageHeading title={text("myFriends")} subtitle={`${text("activeFriends")} ${confirmedRelationships.length} / ${isAdmin ? "∞" : "2"}`} />
-      <View style={styles.characterGrid}>
+      <View style={[styles.characterGrid, wide && styles.characterGridWide]}>
         {confirmedRelationships.map((relationship) => {
           const character = displayCharacterCatalog.find((item) => item.id === relationship.characterId);
           if (!character) return null;
           const lastMessage = relationship.messages[relationship.messages.length - 1];
           return (
             <View key={relationship.id} style={styles.friendCard}>
-              <Photo source={character.photo} style={styles.friendCardImage} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${character.name}, ${text("continueChat")}`}
+                onPress={() => {
+                  setActiveRelationshipId(relationship.id);
+                  setScreen("chat");
+                }}
+              >
+                <Photo source={character.photo} style={styles.friendCardImage} />
+              </Pressable>
               <View style={styles.friendCardInfo}>
                 <Text style={styles.cardTitle}>{character.name}</Text>
                 <Text style={styles.bodyText}>{text("besties")}</Text>

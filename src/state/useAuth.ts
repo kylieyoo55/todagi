@@ -1,26 +1,34 @@
 import { useState } from "react";
 import { Alert } from "react-native";
+import {
+  firebaseConfigured,
+  getIsAdmin,
+  markConsentPending,
+  saveConsentToProfile,
+  sendResetEmail,
+  signInWithEmail,
+  signInWithProvider,
+  signUpWithEmail,
+} from "../../lib/firebase";
 import type { TranslationKey } from "../../lib/i18n";
-import { getIsAdmin, markConsentPending, saveConsentToProfile, signInWithProvider, supabase } from "../../lib/supabase";
-import type { ScreenName } from "./appTypes";
 
-/** Sign-in with Google, Apple or email, the consent checkboxes and password reset. */
+/** Sign-in with Google, Apple or email, consent checkboxes and password reset (Firebase Auth). */
 export function useAuth({
   text,
   setBusy,
   setNotice,
-  setScreen,
   setAuthUser,
   setIsAdmin,
   pendingContinuationCharacterId,
+  onAuthSuccess,
 }: {
   text: (key: TranslationKey) => string;
   setBusy: (busy: boolean) => void;
   setNotice: (message: string) => void;
-  setScreen: (screen: ScreenName) => void;
-  setAuthUser: (user: { id: string; email?: string } | null) => void;
+  setAuthUser: (user: { id: string; email?: string | null } | null) => void;
   setIsAdmin: (isAdmin: boolean) => void;
   pendingContinuationCharacterId: string | null;
+  onAuthSuccess: () => void;
 }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -28,21 +36,23 @@ export function useAuth({
   const [consents, setConsents] = useState<boolean[]>([false, false, false, false]);
 
   async function authenticate(provider: "google" | "apple") {
+    if (!firebaseConfigured) {
+      setNotice(text("firebaseNotConfigured"));
+      return;
+    }
     if (!consents.every(Boolean)) {
       Alert.alert(text("consentTitle"), text("agree"));
       return;
     }
     setBusy(true);
     try {
-      // On web the page leaves for the provider and the lines below never run,
-      // so remember the consent and save it when the user comes back.
       await markConsentPending();
-      const session = await signInWithProvider(provider);
-      if (session?.user) {
-        await saveConsentToProfile(consents);
-        setAuthUser({ id: session.user.id, email: session.user.email });
-        setIsAdmin(await getIsAdmin(session.user.id));
-        if (!pendingContinuationCharacterId) setScreen("home");
+      const user = await signInWithProvider(provider);
+      if (user) {
+        await saveConsentToProfile(consents, user);
+        setAuthUser({ id: user.uid, email: user.email });
+        setIsAdmin(await getIsAdmin(user));
+        if (!pendingContinuationCharacterId) onAuthSuccess();
       }
     } catch (error) {
       console.error(error);
@@ -53,8 +63,8 @@ export function useAuth({
   }
 
   async function authenticateEmail() {
-    if (!supabase) {
-      setNotice(text("supabaseNotConfigured"));
+    if (!firebaseConfigured) {
+      setNotice(text("firebaseNotConfigured"));
       return;
     }
     if (!email.trim() || password.length < 8 || !consents.every(Boolean)) {
@@ -63,32 +73,15 @@ export function useAuth({
     }
     setBusy(true);
     try {
-      const result = isSignUp
-        ? await supabase.auth.signUp({
-            email: email.trim(),
-            password,
-            options: {
-              data: {
-                consent_adult: consents[0],
-                consent_ai_companion: consents[1],
-                consent_data_processing: consents[2],
-                consent_medical_limit: consents[3],
-              },
-            },
-          })
-        : await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (result.error) throw result.error;
-      if (result.data.session?.user) {
-        await saveConsentToProfile(consents);
-        setAuthUser({
-          id: result.data.session.user.id,
-          email: result.data.session.user.email,
-        });
-        setIsAdmin(await getIsAdmin(result.data.session.user.id));
-        if (!pendingContinuationCharacterId) setScreen("home");
-      } else {
-        setNotice(text("checkEmail"));
+      const user = isSignUp
+        ? await signUpWithEmail(email, password, consents)
+        : await signInWithEmail(email, password);
+      if (!isSignUp) {
+        await saveConsentToProfile(consents, user);
       }
+      setAuthUser({ id: user.uid, email: user.email });
+      setIsAdmin(await getIsAdmin(user));
+      if (!pendingContinuationCharacterId) onAuthSuccess();
     } catch (error) {
       console.error(error);
       setNotice(text("loginFailed"));
@@ -98,16 +91,17 @@ export function useAuth({
   }
 
   async function resetPassword() {
-    if (!supabase || !email.trim()) {
+    if (!firebaseConfigured || !email.trim()) {
       Alert.alert(text("error"), text("enterResetEmail"));
       return;
     }
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
-    if (error) {
+    try {
+      await sendResetEmail(email);
+      setNotice(text("resetEmailSent"));
+    } catch (error) {
       console.error(error);
       setNotice(text("error"));
     }
-    else setNotice(text("resetEmailSent"));
   }
 
   return {

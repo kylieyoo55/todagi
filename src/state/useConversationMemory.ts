@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { AppState, Platform } from "react-native";
-import { summarizeChat } from "../../lib/supabase";
+import { summarizeChat } from "../../lib/firebase";
 import type { AppData, Language, Relationship } from "../../lib/types";
 import type { ScreenName } from "./appTypes";
 
@@ -11,14 +11,14 @@ import type { ScreenName } from "./appTypes";
  */
 export function useConversationMemory({
   data,
-  lang,
+  chatLang,
   guestId,
   screen,
   activeRelationshipId,
   updateRelationship,
 }: {
   data: AppData;
-  lang: Language;
+  chatLang: Language;
   guestId: string;
   screen: ScreenName;
   activeRelationshipId: string | null;
@@ -26,8 +26,8 @@ export function useConversationMemory({
 }) {
   const dataRef = useRef(data);
   dataRef.current = data;
-  const langRef = useRef(lang);
-  langRef.current = lang;
+  const chatLangRef = useRef(chatLang);
+  chatLangRef.current = chatLang;
   const guestIdRef = useRef(guestId);
   guestIdRef.current = guestId;
   const chatStartCountRef = useRef(new Map<string, number>());
@@ -50,7 +50,7 @@ export function useConversationMemory({
         relationshipId,
         characterId: relationship.characterId,
         guestId: guestIdRef.current,
-        language: langRef.current,
+        language: chatLangRef.current,
         memory: relationship.memory,
         history: relationship.messages.slice(-40).map((message) => ({
           role: message.role,
@@ -66,7 +66,6 @@ export function useConversationMemory({
     }
   }
 
-  // Leaving the chat screen or switching friends ends that conversation.
   useEffect(() => {
     const nowOpen = screen === "chat" ? activeRelationshipId : null;
     const wasOpen = openChatRef.current;
@@ -81,7 +80,6 @@ export function useConversationMemory({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen, activeRelationshipId]);
 
-  // Closing the app or tab also ends the conversation.
   useEffect(() => {
     const onHide = () => {
       if (openChatRef.current) void saveConversationMemory(openChatRef.current);

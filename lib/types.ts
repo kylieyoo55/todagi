@@ -3,8 +3,16 @@ export type PhotoSource = number | { uri: string };
 
 export type Gender = "female" | "male";
 export type AgeGroup = "teen" | "twenties" | "forties";
-export type Language = "ko" | "en";
+export type Language = "ko" | "en" | "ja" | "zh-CN" | "id" | "es";
+export type RegionPack = "kr" | "jp" | "zh" | "id" | "es";
+export type RegionFilter = "all" | RegionPack;
 export type RelationshipStatus = "trial" | "confirmed";
+
+export interface CharacterTranslation {
+  name: string;
+  personality: string;
+  bio: string;
+}
 
 export interface Character {
   id: string;
@@ -12,17 +20,28 @@ export interface Character {
   personality: string;
   bio: string;
   toneGuide?: string;
+  appearance?: string;
   photoUrl?: string | null;
   gender: Gender;
   ageGroup: AgeGroup;
+  regionPack: RegionPack;
+  supportedLangs?: Language[];
+  translations?: Partial<Record<Language, CharacterTranslation>>;
   photo: PhotoSource;
+  /** Maps to a Google Voice TTS prebuilt voice in functions/src/shared.ts. */
   voice: string;
+  /** True for private pet companions. */
+  isPet?: boolean;
+  /** True when only admin accounts may see and chat with this character. */
+  adminOnly?: boolean;
 }
 
 export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  /** Optional translation hint in the user's UI language. */
+  hint?: string;
   createdAt: number;
   reported?: boolean;
 }
@@ -46,8 +65,16 @@ export interface Preferences {
   myAge: AgeGroup | null;
   gender: Gender;
   ageGroup: AgeGroup;
+  /** UI locale for menus, buttons, and notices. */
   language: Language;
+  /** Language the AI friend replies in (decoupled from UI locale). */
+  chatLanguage: Language;
+  /** When true and chatLanguage !== language, show a short translation hint. */
+  showTranslationHint: boolean;
+  /** Region filter shown on HomeScreen. */
+  regionFilter: RegionFilter;
   nickname: string;
+  /** Admin-only voice test setting (auto-play Google Voice TTS replies). */
   autoVoice: boolean;
   consents: boolean[];
 }
@@ -66,6 +93,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   gender: "female",
   ageGroup: "twenties",
   language: "ko",
+  chatLanguage: "ko",
+  showTranslationHint: false,
+  regionFilter: "all",
   nickname: "",
   autoVoice: false,
   consents: [false, false, false, false],

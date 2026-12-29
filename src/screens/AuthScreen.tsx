@@ -1,4 +1,5 @@
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { firebaseConfigured } from "../../lib/firebase";
 import { GoogleLogo } from "../components/icons/GoogleLogo";
 import { PageHeading } from "../components/PageHeading";
 import { Pill } from "../components/Pill";
@@ -37,6 +38,11 @@ export function AuthScreen() {
             : text("authSub")
         }
       />
+      {!firebaseConfigured ? (
+        <View style={styles.memoryCard}>
+          <Text style={styles.memoryCardBody}>{text("authFirebaseHint")}</Text>
+        </View>
+      ) : null}
       <SettingsSection title={text("consentTitle")}>
         <Pressable
           accessibilityRole="checkbox"

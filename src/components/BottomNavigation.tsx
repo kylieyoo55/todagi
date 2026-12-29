@@ -30,6 +30,12 @@ export function BottomNavigation({
           <Text style={[styles.bottomLabel, active === screen && styles.bottomLabelActive]}>{t(language, key)}</Text>
         </Pressable>
       ))}
+      {isAdmin && language === "ko" ? (
+        <Pressable onPress={() => onNavigate("pet")} style={styles.bottomItem}>
+          <Text style={[styles.bottomIcon, active === "pet" && styles.bottomIconActive]}>🐾</Text>
+          <Text style={[styles.bottomLabel, active === "pet" && styles.bottomLabelActive]}>{t(language, "petTab")}</Text>
+        </Pressable>
+      ) : null}
       {isAdmin ? (
         <Pressable onPress={() => onNavigate("admin")} style={styles.bottomItem}>
           <Text style={[styles.bottomIcon, active === "admin" && styles.bottomIconActive]}>⌘</Text>

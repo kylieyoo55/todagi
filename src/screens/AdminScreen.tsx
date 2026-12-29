@@ -1,10 +1,10 @@
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
-import { Photo } from "../components/Photo";
 import { colors } from "../../lib/theme";
 import { ChoicePill } from "../components/ChoicePill";
 import { EmptyState } from "../components/EmptyState";
 import { MetricCard } from "../components/MetricCard";
 import { PageHeading } from "../components/PageHeading";
+import { Photo } from "../components/Photo";
 import { Pill } from "../components/Pill";
 import { SettingsSection } from "../components/SettingsSection";
 import { useAppContext } from "../state/AppContext";
@@ -19,6 +19,8 @@ export function AdminScreen() {
     characterCatalog,
     characterRowsLoaded,
     characterRowIds,
+    seedingCharacters,
+    seedCharacters,
     adminGender,
     setAdminGender,
     adminAgeGroup,
@@ -39,11 +41,15 @@ export function AdminScreen() {
   }
   const adminCharacters = characterCatalog.filter(
     (character) =>
-      character.gender === adminGender && character.ageGroup === adminAgeGroup,
+      !character.isPet &&
+      character.gender === adminGender &&
+      character.ageGroup === adminAgeGroup,
   );
+  const adminPets = characterCatalog.filter((character) => character.isPet);
   return (
     <ScrollView contentContainerStyle={[styles.page, wide && styles.pageWide]}>
       <PageHeading title={text("admin")} subtitle={text("adminSub")} />
+      <Text style={styles.adminNotice}>{text("adminVoiceBadge")}</Text>
       <View style={styles.metricsRow}>
         <MetricCard label={text("metricAllFriends")} value={String(characterCatalog.length)} />
         <MetricCard label={text("metricActiveChats")} value={String(data.relationships.length)} />
@@ -71,12 +77,46 @@ export function AdminScreen() {
         {!characterRowsLoaded ? (
           <ActivityIndicator color={colors.ink} />
         ) : characterRowIds.length === 0 ? (
-          <Text style={styles.errorText}>
-            {text("noCharacterSeed")}
-          </Text>
+          <View style={styles.settingsSectionBody}>
+            <Text style={styles.errorText}>{text("noCharacterSeed")}</Text>
+            <Pill
+              label={seedingCharacters ? text("seedingCharacters") : text("seedCharacters")}
+              disabled={seedingCharacters}
+              onPress={() => void seedCharacters()}
+            />
+          </View>
         ) : null}
         <View style={styles.adminEditorList}>
           {adminCharacters.map((character) => {
+            const existsInDatabase = characterRowIds.includes(character.id);
+            return (
+              <View key={character.id} style={styles.adminCharacterCard}>
+                <View style={styles.adminCharacterSummary}>
+                  <Photo source={character.photo} style={styles.adminAvatar} />
+                  <View style={styles.flexOne}>
+                    <Text style={styles.cardTitle}>
+                      {character.name}
+                      {character.regionPack !== "kr" ? ` · ${character.regionPack.toUpperCase()}` : ""}
+                    </Text>
+                    <Text style={styles.muted}>{character.personality}</Text>
+                  </View>
+                  <Pill
+                    label={text("edit")}
+                    compact
+                    inline
+                    variant="outline"
+                    disabled={!existsInDatabase}
+                    onPress={() => setEditingCharacterId(character.id)}
+                  />
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      </SettingsSection>
+      <SettingsSection title={text("petTitle")} description={text("petSub")}>
+        <View style={styles.adminEditorList}>
+          {adminPets.map((character) => {
             const existsInDatabase = characterRowIds.includes(character.id);
             return (
               <View key={character.id} style={styles.adminCharacterCard}>

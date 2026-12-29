@@ -1,0 +1,278 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: characters
+// Document ID: {characterId}
+// Access: Public read for non-adminOnly characters; admin-only read when adminOnly == true;
+//         admin-only create, update, delete.
+// Fields:
+//   - name: string (required, size 1..40) - Character display name
+//   - personality: string (required, size 0..200) - Personality summary
+//   - bio: string (required, size 0..500) - Character biography
+//   - toneGuide: string (required, size 0..1000) - Prompt/tone guidance
+//   - gender: string (required, enum: 'female' | 'male')
+//   - ageGroup: string (required, enum: 'teen' | 'twenties' | 'forties')
+//   - regionPack: string (required, enum: 'kr' | 'jp' | 'zh' | 'id' | 'es')
+//   - photoUrl: string (size <= 2000) | null (optional) - Photo URL
+//   - voiceId: string (optional, size <= 100) - TTS voice identifier
+//   - appearance: string (optional, size <= 500) - Appearance description
+//   - sortOrder: int (optional) - Catalog sort order
+//   - supportedLangs: list (optional, size <= 10) - Supported language codes
+//   - translations: map (optional, size <= 10) - Localized character fields
+//   - safety: map (optional, size <= 20) - Safety configuration metadata
+//   - isPet: bool (optional) - Whether the character is a pet character
+//   - adminOnly: bool (optional) - Restricts read access to admins when true
+//   - updatedAt: timestamp (optional) - Last update timestamp
+//
+// Collection: profiles
+// Document ID: {uid}
+// Access: Owner read/create/update; delete denied (handled by deleteAccount Cloud Function).
+// Fields (all validated when present; strict allowlist prevents privilege escalation):
+//   - nickname: string (optional, size <= 30) - User nickname
+//   - autoVoice: bool (optional) - Auto-play voice toggle
+//   - uiLocale: string (optional, enum: 'ko' | 'en' | 'ja' | 'zh-CN' | 'id' | 'es')
+//   - preferredChatLang: string (optional, enum: 'ko' | 'en' | 'ja' | 'zh-CN' | 'id' | 'es')
+//   - showTranslationHint: bool (optional) - Translation hint toggle
+//   - consentAdult: bool (optional) - Adult age consent flag
+//   - consentAiCompanion: bool (optional) - AI companion disclosure consent flag
+//   - consentDataProcessing: bool (optional) - Data processing consent flag
+//   - consentMedicalLimit: bool (optional) - Medical limitation notice consent flag
+//   - consentedAt: timestamp | null (optional) - Consent timestamp
+//   - createdAt: timestamp (optional, immutable once set) - Profile creation timestamp
+//   - updatedAt: timestamp (optional) - Last update timestamp
+//
+// Collection: userRoles
+// Document ID: {uid}
+// Access: Owner read; all client writes denied (server/Admin SDK only).
+// Fields:
+//   - role: string - Assigned role (e.g., 'admin')
+//
+// Collection: users/{uid}/relationships
+// Document ID: {relationshipId}
+// Access: Owner read; owner update restricted to memoryNote and updatedAt;
+//         create/delete denied (server-only via Cloud Functions / Admin SDK).
+// Fields editable by owner:
+//   - memoryNote: string (size <= 3500) - User's personal memory note
+//   - updatedAt: timestamp (optional when updating) - Last update timestamp
+//
+// Collection: users/{uid}/relationships/{relationshipId}/messages
+// Document ID: {messageId}
+// Access: Owner read; all client writes denied (server-only via Cloud Functions).
+//
+// Collection: users/{uid}/pastFriends
+// Document ID: {characterId}
+// Access: Owner read; all client writes denied (server-only via Cloud Functions).
+//
+// Collection: reports
+// Document ID: {reportId}
+// Access: Admin read; all client writes denied (server-only via Cloud Functions).
+//
+// Collection: guestRateLimits
+// Document ID: {guestId}
+// Access: All client reads and writes denied (server-only).
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return request.auth != null && (
+        request.auth.token.get('admin', false) == true ||
+        (
+          request.auth.token.get('email', '') == 'kylieyoo55@gmail.com' &&
+          request.auth.token.get('email_verified', false) == true
+        ) ||
+        (
+          exists(/databases/$(database)/documents/userRoles/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/userRoles/$(request.auth.uid)).data.get('role', '') == 'admin'
+        )
+      );
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isSupportedLocale(val) {
+      return val is string && val in ['ko', 'en', 'ja', 'zh-CN', 'id', 'es'];
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidCharacter(data) {
+      let allowedKeys = [
+        'name',
+        'personality',
+        'bio',
+        'toneGuide',
+        'gender',
+        'ageGroup',
+        'regionPack',
+        'photoUrl',
+        'voiceId',
+        'appearance',
+        'sortOrder',
+        'supportedLangs',
+        'translations',
+        'safety',
+        'isPet',
+        'adminOnly',
+        'updatedAt'
+      ];
+      let requiredKeys = [
+        'name',
+        'personality',
+        'bio',
+        'toneGuide',
+        'gender',
+        'ageGroup',
+        'regionPack'
+      ];
+      return data.keys().hasOnly(allowedKeys) &&
+        data.keys().hasAll(requiredKeys) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+        data.personality is string && data.personality.size() <= 200 &&
+        data.bio is string && data.bio.size() <= 500 &&
+        data.toneGuide is string && data.toneGuide.size() <= 1000 &&
+        data.gender is string && data.gender in ['female', 'male'] &&
+        data.ageGroup is string && data.ageGroup in ['teen', 'twenties', 'forties'] &&
+        data.regionPack is string && data.regionPack in ['kr', 'jp', 'zh', 'id', 'es'] &&
+        (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 2000)) &&
+        (!('voiceId' in data) || (data.voiceId is string && data.voiceId.size() <= 100)) &&
+        (!('appearance' in data) || (data.appearance is string && data.appearance.size() <= 500)) &&
+        (!('sortOrder' in data) || data.sortOrder is int) &&
+        (!('supportedLangs' in data) || (data.supportedLangs is list && data.supportedLangs.size() <= 10)) &&
+        (!('translations' in data) || (data.translations is map && data.translations.size() <= 10)) &&
+        (!('safety' in data) || (data.safety is map && data.safety.size() <= 20)) &&
+        (!('isPet' in data) || data.isPet is bool) &&
+        (!('adminOnly' in data) || data.adminOnly is bool) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidProfile(data) {
+      let allowedKeys = [
+        'nickname',
+        'autoVoice',
+        'uiLocale',
+        'preferredChatLang',
+        'showTranslationHint',
+        'consentAdult',
+        'consentAiCompanion',
+        'consentDataProcessing',
+        'consentMedicalLimit',
+        'consentedAt',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasOnly(allowedKeys) &&
+        (!('nickname' in data) || (data.nickname is string && data.nickname.size() <= 30)) &&
+        (!('autoVoice' in data) || data.autoVoice is bool) &&
+        (!('showTranslationHint' in data) || data.showTranslationHint is bool) &&
+        (!('uiLocale' in data) || isSupportedLocale(data.uiLocale)) &&
+        (!('preferredChatLang' in data) || isSupportedLocale(data.preferredChatLang)) &&
+        (!('consentAdult' in data) || data.consentAdult is bool) &&
+        (!('consentAiCompanion' in data) || data.consentAiCompanion is bool) &&
+        (!('consentDataProcessing' in data) || data.consentDataProcessing is bool) &&
+        (!('consentMedicalLimit' in data) || data.consentMedicalLimit is bool) &&
+        (!('consentedAt' in data) || data.consentedAt == null || data.consentedAt is timestamp) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidRelationshipNoteUpdate(prevData, nextData) {
+      let changed = nextData.diff(prevData).affectedKeys();
+      return changed.hasOnly(['memoryNote', 'updatedAt']) &&
+        'memoryNote' in nextData &&
+        nextData.memoryNote is string &&
+        nextData.memoryNote.size() <= 3500 &&
+        (!('updatedAt' in changed) || ('updatedAt' in nextData && nextData.updatedAt is timestamp));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Public character catalog (except adminOnly == true, which is admin-only read);
+    // admin-only writes with strict schema validation.
+    match /characters/{characterId} {
+      allow read: if !(resource.data.get('adminOnly', false) == true) || isAdmin();
+      allow create, update: if isAdmin() && isValidCharacter(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // User profile settings & consents; owner-only access, strict whitelist
+    // blocks privilege-escalation fields (e.g. role, isAdmin, admin).
+    // Account deletion goes through the deleteAccount Cloud Function.
+    match /profiles/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidProfile(request.resource.data);
+      allow update: if isOwner(uid) &&
+        isValidProfile(request.resource.data) &&
+        (!('createdAt' in resource.data) || areImmutableFieldsUnchanged(['createdAt']));
+      allow delete: if false;
+    }
+
+    // User role assignments; owner can read own role, server/Admin SDK only writes.
+    match /userRoles/{uid} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    // User relationships; owner read and memoryNote/updatedAt-only update.
+    // Creation and deletion are server-only via Cloud Functions / Admin SDK.
+    match /users/{uid}/relationships/{relationshipId} {
+      allow read: if isOwner(uid);
+      allow update: if isOwner(uid) &&
+        isValidRelationshipNoteUpdate(resource.data, request.resource.data);
+      allow create, delete: if false;
+    }
+
+    // Relationship chat messages; owner read, server-only writes via Cloud Functions.
+    match /users/{uid}/relationships/{relationshipId}/messages/{messageId} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    // Past friends archive; owner read, server-only writes via Cloud Functions.
+    match /users/{uid}/pastFriends/{characterId} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    // User safety reports; admin read only, server-only writes via Cloud Functions.
+    match /reports/{reportId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Guest rate-limit tracking; server-only.
+    match /guestRateLimits/{guestId} {
+      allow read, write: if false;
+    }
+
+    // Default deny-all fallback for any unmatched document path.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

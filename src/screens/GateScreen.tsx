@@ -1,5 +1,6 @@
 import { Pressable, ScrollView, Text, View } from "react-native";
-import type { AgeGroup, Gender, Language } from "../../lib/types";
+import { LANGUAGE_META, SUPPORTED_LANGUAGES } from "../../lib/config";
+import type { AgeGroup, Gender } from "../../lib/types";
 import { ChoiceGroup } from "../components/ChoiceGroup";
 import { Pill } from "../components/Pill";
 import { useAppContext } from "../state/AppContext";
@@ -47,19 +48,20 @@ export function GateScreen() {
               친구와 어떤 언어로 대화할까요?{"\n"}Which language would you like to chat in?
             </Text>
             <View style={styles.languageOptions}>
-              {LANGUAGE_OPTIONS.map((option) => {
-                const selected = preferences.language === option.value;
+              {SUPPORTED_LANGUAGES.map((code) => {
+                const option = LANGUAGE_META[code];
+                const selected = preferences.language === code;
                 return (
                   <Pressable
-                    key={option.value}
+                    key={code}
                     accessibilityRole="radio"
                     accessibilityState={{ selected }}
-                    onPress={() => patchPreferences({ language: option.value })}
+                    onPress={() => patchPreferences({ language: code, chatLanguage: code })}
                     style={[styles.languageCard, selected && styles.languageCardSelected]}
                   >
                     <Text style={styles.languageFlag}>{option.flag}</Text>
-                    <Text style={styles.languageName}>{option.label}</Text>
-                    <Text style={styles.languageHint}>{option.hint}</Text>
+                    <Text style={styles.languageName}>{option.nativeLabel}</Text>
+                    <Text style={styles.languageHint}>{option.gateHint}</Text>
                     {selected ? <Text style={styles.languageCheck}>✓</Text> : null}
                   </Pressable>
                 );
@@ -72,8 +74,8 @@ export function GateScreen() {
         ) : null}
         {step === 0 ? null : (
           <>
-        <Text style={styles.pageTitle}>{text(step === 1 ? "stepOne" : "stepTwo")}</Text>
-        <Text style={styles.pageSubTitle}>{text(step === 1 ? "stepOneSub" : "stepTwoSub")}</Text>
+            <Text style={styles.pageTitle}>{text(step === 1 ? "stepOne" : "stepTwo")}</Text>
+            <Text style={styles.pageSubTitle}>{text(step === 1 ? "stepOneSub" : "stepTwoSub")}</Text>
           </>
         )}
         {step === 0 ? null : step === 1 ? (
@@ -143,8 +145,3 @@ export function GateScreen() {
     </ScrollView>
   );
 }
-
-const LANGUAGE_OPTIONS: Array<{ value: Language; flag: string; label: string; hint: string }> = [
-  { value: "ko", flag: "🇰🇷", label: "한국어", hint: "한국어로 대화해요" },
-  { value: "en", flag: "🇺🇸", label: "English", hint: "Chat in English" },
-];

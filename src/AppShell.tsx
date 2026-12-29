@@ -12,6 +12,7 @@ import { Header } from "./screens/Header";
 import { AppDialogs } from "./modals/AppDialogs";
 import { CharacterEditorModal } from "./modals/CharacterEditorModal";
 import { HomeScreen } from "./screens/HomeScreen";
+import { PetScreen } from "./screens/PetScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { useAppContext } from "./state/AppContext";
 import { styles } from "./styles";
@@ -60,7 +61,9 @@ return (
           ? <ChatScreen />
           : screen === "friends"
             ? <FriendsScreen />
-            : screen === "settings"
+            : screen === "pet"
+              ? <PetScreen />
+              : screen === "settings"
               ? <SettingsScreen />
               : screen === "guidelines"
                 ? <GuidelinesScreen />
