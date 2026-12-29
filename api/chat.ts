@@ -54,10 +54,20 @@ function safeHistory(value: unknown): ChatMessage[] {
 function toInteractionSteps(messages: ChatMessage[]) {
   const firstUser = messages.findIndex((m) => m.role === "user");
   const trimmed = firstUser === -1 ? [] : messages.slice(firstUser);
-  return trimmed.map((m) => ({
-    type: m.role === "user" ? ("user_input" as const) : ("model_output" as const),
-    content: [{ type: "text" as const, text: m.content }],
-  }));
+  const steps: Array<{
+    type: "user_input" | "model_output";
+    content: Array<{ type: "text"; text: string }>;
+  }> = [];
+  for (const m of trimmed) {
+    const stepType = m.role === "user" ? "user_input" : "model_output";
+    const last = steps[steps.length - 1];
+    if (last && last.type === stepType) {
+      last.content[0].text += `\n${m.content}`;
+    } else {
+      steps.push({ type: stepType, content: [{ type: "text", text: m.content }] });
+    }
+  }
+  return steps;
 }
 
 function splitReplyAndHint(raw: string, expectHint: boolean): { reply: string; hint?: string } {

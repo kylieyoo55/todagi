@@ -54,7 +54,8 @@ import { useCharacterEditor } from "./useCharacterEditor";
 import { useConversationMemory } from "./useConversationMemory";
 import { useVoice } from "./useVoice";
 
-const TYPING_DELAY_MS = 2200;
+const BURST_DEBOUNCE_MS = 1500;
+const REPLY_DELAY_MS = 4000;
 
 export function useTodagiApp() {
   const { width } = useWindowDimensions();
@@ -91,6 +92,18 @@ export function useTodagiApp() {
     setNotice(text(key));
   };
   const [busy, setBusy] = useState(false);
+  const [typingRelationshipId, setTypingRelationshipId] = useState<string | null>(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestSeqRef = useRef(0);
+  const pendingBurstRef = useRef<{
+    relationshipId: string;
+    character: Character;
+    messageIds: string[];
+    contents: string[];
+    lastSentAt: number;
+  } | null>(null);
   const [draft, setDraft] = useState("");
   const [tick, setTick] = useState(Date.now());
   const [authUser, setAuthUser] = useState<{ id: string; email?: string | null } | null>(null);
@@ -220,6 +233,18 @@ export function useTodagiApp() {
     setNotice,
   });
 
+  const isReplying =
+    typingRelationshipId !== null && typingRelationshipId === activeRelationshipId;
+
+  useEffect(() => {
+    return () => {
+      if (burstTimerRef.current) {
+        clearTimeout(burstTimerRef.current);
+        burstTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const {
     recordingVoice,
     transcribingVoice,
@@ -234,7 +259,7 @@ export function useTodagiApp() {
     text,
     setNotice,
     setDraft,
-    canStartRecording: () => !busy && !trialExpired,
+    canStartRecording: () => !trialExpired,
   });
 
   useConversationMemory({
@@ -526,7 +551,7 @@ export function useTodagiApp() {
       const timer = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
       return () => clearTimeout(timer);
     }
-  }, [activeRelationship?.messages.length, busy, screen]);
+  }, [activeRelationship?.messages.length, isReplying, screen]);
 
   useEffect(() => {
     if (
@@ -756,6 +781,7 @@ export function useTodagiApp() {
               if (authUser && cloudFunctionsConfigured && !relationship.id.startsWith("local-")) {
                 await endCloudRelationship(relationship.id);
               }
+              cancelPendingBurstFor(relationship.id);
               setData((current) => ({
                 ...current,
                 relationships: current.relationships.filter(
@@ -775,6 +801,18 @@ export function useTodagiApp() {
     );
   }
 
+  function cancelPendingBurstFor(relationshipId: string) {
+    if (pendingBurstRef.current?.relationshipId === relationshipId) {
+      requestSeqRef.current += 1;
+      if (burstTimerRef.current) {
+        clearTimeout(burstTimerRef.current);
+        burstTimerRef.current = null;
+      }
+      pendingBurstRef.current = null;
+      setTypingRelationshipId(null);
+    }
+  }
+
   function addLocalMessage(relationshipId: string, entries: Message[]) {
     updateRelationship(relationshipId, (relationship) => ({
       ...relationship,
@@ -782,35 +820,26 @@ export function useTodagiApp() {
     }));
   }
 
-  async function sendMessage() {
-    if (!activeRelationship || !activeCharacter || busy || recordingVoice || transcribingVoice) return;
-    const content = draft.trim();
-    if (!content || content.length > 1000) return;
-    setScreen("chat");
-    if (trialExpired) {
-      setModal("trial");
-      return;
-    }
+  async function flushBurst(seq: number) {
+    if (requestSeqRef.current !== seq) return;
+    const burst = pendingBurstRef.current;
+    if (!burst) return;
+    const { relationshipId, character, messageIds, contents, lastSentAt } = burst;
+    const combinedContent = contents.join("\n").slice(0, 1000);
+    const idSet = new Set(messageIds);
+    const currentRel = dataRef.current.relationships.find((r) => r.id === relationshipId);
+    const historyBeforeBurst = (currentRel?.messages ?? [])
+      .filter((message) => !idSet.has(message.id))
+      .map((message) => ({
+        role: message.role,
+        content: message.content,
+      }));
+    const memory = currentRel?.memory ?? "";
+    const effectiveChatLang = character.isPet ? "ko" : chatLang;
+    const safety = classifySafetyMessage(combinedContent);
 
-    const safety = classifySafetyMessage(content);
-    const relationshipId = activeRelationship.id;
-    const character = activeCharacter;
-    const history = activeRelationship.messages.map((message) => ({
-      role: message.role,
-      content: message.content,
-    }));
-    setDraft("");
-    setBusy(true);
+    setTypingRelationshipId(relationshipId);
 
-    const sentAt = Date.now();
-    const userMessageId = `m-${sentAt}`;
-    addLocalMessage(relationshipId, [
-      { id: userMessageId, role: "user", content, createdAt: sentAt },
-    ]);
-    const waitForTyping = () =>
-      new Promise((resolve) =>
-        setTimeout(resolve, Math.max(0, TYPING_DELAY_MS - (Date.now() - sentAt))),
-      );
     const addReply = (reply: string, hint?: string) => {
       const replyId = `m-${Date.now()}-a`;
       addLocalMessage(relationshipId, [
@@ -822,7 +851,6 @@ export function useTodagiApp() {
     try {
       let reply: string;
       let hint: string | undefined;
-      const effectiveChatLang = character.isPet ? "ko" : chatLang;
       if (safety === "crisis" || safety === "sexual" || safety === "harmful") {
         reply = SAFETY_REPLIES[effectiveChatLang][safety];
       } else {
@@ -844,39 +872,90 @@ export function useTodagiApp() {
             isPet: rawChar.isPet,
             adminOnly: rawChar.adminOnly,
           },
-          content,
+          content: combinedContent,
           guestId,
-          nickname: data.preferences.nickname,
+          nickname: dataRef.current.preferences.nickname,
           language: effectiveChatLang,
           uiLocale: lang,
           showTranslationHint:
-            !character.isPet && data.preferences.showTranslationHint && effectiveChatLang !== lang,
-          memory: activeRelationship.memory,
-          history,
+            !character.isPet &&
+            dataRef.current.preferences.showTranslationHint &&
+            effectiveChatLang !== lang,
+          memory,
+          history: historyBeforeBurst,
         });
         reply = result.reply;
         hint = result.hint;
       }
-      await waitForTyping();
+
+      const remainingMs = Math.max(0, REPLY_DELAY_MS - (Date.now() - lastSentAt));
+      if (remainingMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remainingMs));
+      }
+      if (requestSeqRef.current !== seq) return;
+
+      pendingBurstRef.current = null;
+      setTypingRelationshipId(null);
       const replyId = addReply(reply, hint);
-      if (canUseVoice && data.preferences.autoVoice) {
+      if (canUseVoice && dataRef.current.preferences.autoVoice) {
         void speakReply(replyId, reply, character);
       }
     } catch (error) {
-      updateRelationship(relationshipId, (item) => ({
-        ...item,
-        messages: item.messages.filter((message) => message.id !== userMessageId),
-      }));
-      setDraft((current) => current || content);
+      if (requestSeqRef.current !== seq) return;
+      pendingBurstRef.current = null;
+      setTypingRelationshipId(null);
       const message = error instanceof Error ? error.message : "";
       if (message.includes("friend_limit_reached")) {
         showFriendLimit();
       } else {
         showError(error, "chatUnavailable");
       }
-    } finally {
-      setBusy(false);
     }
+  }
+
+  function sendMessage() {
+    if (!activeRelationship || !activeCharacter || recordingVoice || transcribingVoice) return;
+    const content = draft.trim();
+    if (!content || content.length > 1000) return;
+    setScreen("chat");
+    if (trialExpired) {
+      setModal("trial");
+      return;
+    }
+
+    const relationshipId = activeRelationship.id;
+    const character = activeCharacter;
+    const sentAt = Date.now();
+    const userMessageId = `m-${sentAt}-${Math.random().toString(36).slice(2, 6)}`;
+    setDraft("");
+    addLocalMessage(relationshipId, [
+      { id: userMessageId, role: "user", content, createdAt: sentAt },
+    ]);
+
+    if (pendingBurstRef.current && pendingBurstRef.current.relationshipId === relationshipId) {
+      pendingBurstRef.current.messageIds.push(userMessageId);
+      pendingBurstRef.current.contents.push(content);
+      pendingBurstRef.current.lastSentAt = sentAt;
+    } else {
+      pendingBurstRef.current = {
+        relationshipId,
+        character,
+        messageIds: [userMessageId],
+        contents: [content],
+        lastSentAt: sentAt,
+      };
+    }
+
+    const seq = ++requestSeqRef.current;
+    if (burstTimerRef.current) {
+      clearTimeout(burstTimerRef.current);
+      burstTimerRef.current = null;
+    }
+    setTypingRelationshipId(null);
+    burstTimerRef.current = setTimeout(() => {
+      burstTimerRef.current = null;
+      void flushBurst(seq);
+    }, BURST_DEBOUNCE_MS);
   }
 
   async function submitReport(message: Message) {
@@ -1097,6 +1176,7 @@ export function useTodagiApp() {
     setNotice,
     busy,
     setBusy,
+    isReplying,
     recordingVoice,
     transcribingVoice,
     draft,

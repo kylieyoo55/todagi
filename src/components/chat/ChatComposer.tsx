@@ -12,7 +12,6 @@ import { SendIcon } from "../icons/SendIcon";
  */
 export function ChatComposer() {
   const {
-    busy,
     draft,
     setDraft,
     trialExpired,
@@ -23,7 +22,7 @@ export function ChatComposer() {
     sendMessage,
     text,
   } = useAppContext();
-  const sendDisabled = !draft.trim() || busy || trialExpired || recordingVoice || transcribingVoice;
+  const sendDisabled = !draft.trim() || trialExpired || recordingVoice || transcribingVoice;
   const micLabel = transcribingVoice
     ? text("transcribingVoice")
     : recordingVoice

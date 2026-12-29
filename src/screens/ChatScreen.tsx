@@ -10,7 +10,7 @@ import { useAppContext } from "../state/AppContext";
 import { styles } from "../styles";
 
 export function ChatScreen() {
-  const { wide, tablet, setScreen, busy, scrollRef, activeRelationship, activeCharacter, text } = useAppContext();
+  const { wide, tablet, setScreen, isReplying, scrollRef, activeRelationship, activeCharacter, text } = useAppContext();
   if (!activeRelationship || !activeCharacter) {
     return (
       <EmptyState
@@ -41,7 +41,7 @@ export function ChatScreen() {
         {activeRelationship.messages.map((message) => (
           <MessageBubble key={message.id} message={message} />
         ))}
-        {busy ? (
+        {isReplying ? (
           <View style={[styles.messageRow, styles.assistantMessageRow]}>
             <Photo source={activeCharacter.photo} style={styles.messageAvatar} />
             <View style={[styles.messageBubble, styles.assistantBubble, styles.typingBubble]}>
