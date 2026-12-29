@@ -4,6 +4,7 @@ import {
   BUNDLED_PET_FALLBACKS,
   classifySafetyMessage,
   corsHeaders,
+  describeGeminiError,
   getGeminiClient,
   isAdminUser,
   jsonResponse,
@@ -105,7 +106,6 @@ async function generateTextWithGemini(
   messages: ChatMessage[],
   language: Language,
   modelOverride?: string,
-  useMinimalThinking = false,
 ): Promise<string> {
   const steps = toInteractionSteps(messages);
   if (steps.length === 0) throw new Error("No user message to answer.");
@@ -116,7 +116,6 @@ async function generateTextWithGemini(
     model,
     system_instruction: systemInstruction,
     input: steps,
-    ...(useMinimalThinking ? { generation_config: { thinking_level: "minimal" } } : {}),
     store: false,
   });
   const text = (interaction.output_text ?? "").trim();
@@ -172,11 +171,11 @@ export async function POST(request: Request): Promise<Response> {
         ],
         chatLang,
         summaryModel,
-        false,
       );
       return jsonResponse({ memory: memory.slice(0, 3500) }, 200, request);
     } catch (error) {
-      console.error("Vercel /api/chat summarize failed", error);
+      const detail = await describeGeminiError(error);
+      console.error("Vercel /api/chat failed:", detail);
       return jsonResponse({ error: "Could not summarize the conversation." }, 502, request);
     }
   }
@@ -235,7 +234,7 @@ export async function POST(request: Request): Promise<Response> {
       memory,
       recentAiReplies,
     });
-    const raw = await generateTextWithGemini(system, history, effectiveChatLang, undefined, true);
+    const raw = await generateTextWithGemini(system, history, effectiveChatLang);
     const parsed = splitReplyAndHint(raw, expectHint);
     return jsonResponse(
       { reply: parsed.reply, ...(parsed.hint ? { hint: parsed.hint } : {}) },
@@ -243,7 +242,8 @@ export async function POST(request: Request): Promise<Response> {
       request,
     );
   } catch (error) {
-    console.error("Vercel /api/chat failed", error);
+    const detail = await describeGeminiError(error);
+    console.error("Vercel /api/chat failed:", detail);
     return jsonResponse({ error: "The AI could not reply. Please try again." }, 502, request);
   }
 }

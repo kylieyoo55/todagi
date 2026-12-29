@@ -1,5 +1,6 @@
 import {
   corsHeaders,
+  describeGeminiError,
   getGeminiClient,
   isAdminUser,
   isVoiceEnabledForAll,
@@ -68,7 +69,8 @@ async function handleTts(request: Request, text: string, voiceId: string): Promi
       },
     });
   } catch (error) {
-    console.error("Vercel /api/voice-tts failed", error);
+    const detail = await describeGeminiError(error);
+    console.error("Vercel /api/voice-tts failed:", detail);
     return jsonResponse({ error: "Voice generation failed." }, 502, request);
   }
 }

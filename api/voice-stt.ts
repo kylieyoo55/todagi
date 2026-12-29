@@ -1,5 +1,6 @@
 import {
   corsHeaders,
+  describeGeminiError,
   getGeminiClient,
   isAdminUser,
   isVoiceEnabledForAll,
@@ -69,7 +70,8 @@ export async function POST(request: Request): Promise<Response> {
     }
     return jsonResponse({ text: text.slice(0, 1000) }, 200, request);
   } catch (error) {
-    console.error("Vercel /api/voice-stt failed", error);
+    const detail = await describeGeminiError(error);
+    console.error("Vercel /api/voice-stt failed:", detail);
     return jsonResponse({ error: "Speech transcription failed." }, 502, request);
   }
 }

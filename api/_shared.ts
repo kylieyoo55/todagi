@@ -123,7 +123,8 @@ export async function verifyFirebaseToken(request: Request): Promise<VerifiedUse
 }
 
 export function getGeminiClient(apiVersion?: "v1beta"): GoogleGenAI {
-  const apiKey = process.env.Todagi_Gemini_API_Key || process.env.GEMINI_API_KEY;
+  const rawKey = process.env.Todagi_Gemini_API_Key || process.env.GEMINI_API_KEY || "";
+  const apiKey = rawKey.trim().replace(/^["']|["']$/g, "");
   if (!apiKey) {
     throw new Error("Todagi_Gemini_API_Key or GEMINI_API_KEY must be configured on the server.");
   }
@@ -131,6 +132,39 @@ export function getGeminiClient(apiVersion?: "v1beta"): GoogleGenAI {
     apiKey,
     ...(apiVersion ? { httpOptions: { apiVersion } } : {}),
   });
+}
+
+export async function describeGeminiError(error: unknown): Promise<string> {
+  const scrub = (s: string) => s.replace(/AIza[0-9A-Za-z_-]+/g, "[REDACTED]").replace(/\s+/g, " ").trim();
+  if (!error || typeof error !== "object") {
+    return scrub(String(error)).slice(0, 600);
+  }
+  const err = error as {
+    name?: string;
+    status?: number;
+    message?: string;
+    body?: unknown;
+    error?: { httpMeta?: { response?: Response } };
+    response?: Response;
+  };
+  const parts: string[] = [];
+  if (err.name) parts.push(err.name);
+  if (typeof err.status === "number") parts.push(`status=${err.status}`);
+  if (err.message) parts.push(`msg=${err.message}`);
+  if (err.body) {
+    parts.push(`body=${typeof err.body === "string" ? err.body : JSON.stringify(err.body)}`);
+  }
+  const resp = err.error?.httpMeta?.response ?? err.response;
+  if (resp && typeof resp.text === "function") {
+    try {
+      const target = typeof resp.clone === "function" ? resp.clone() : resp;
+      const text = await target.text();
+      if (text) parts.push(`resp=${text}`);
+    } catch {
+      // body may already be consumed
+    }
+  }
+  return scrub(parts.join(" | ")).slice(0, 600);
 }
 
 export function corsHeaders(request?: Request): Record<string, string> {
