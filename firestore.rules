@@ -38,6 +38,8 @@ rules_version = '2';
 //   - uiLocale: string (optional, enum: 'ko' | 'en' | 'ja' | 'zh-CN' | 'id' | 'es')
 //   - preferredChatLang: string (optional, enum: 'ko' | 'en' | 'ja' | 'zh-CN' | 'id' | 'es')
 //   - showTranslationHint: bool (optional) - Translation hint toggle
+//   - userAgeGroup: string | null (optional, enum: 'teen' | 'twenties' | 'forties') - User's own age group
+//   - userGender: string | null (optional, enum: 'female' | 'male') - User's own gender
 //   - consentAdult: bool (optional) - Adult age consent flag
 //   - consentAiCompanion: bool (optional) - AI companion disclosure consent flag
 //   - consentDataProcessing: bool (optional) - Data processing consent flag
@@ -193,6 +195,8 @@ service cloud.firestore {
         'consentDataProcessing',
         'consentMedicalLimit',
         'consentedAt',
+        'userAgeGroup',
+        'userGender',
         'createdAt',
         'updatedAt'
       ];
@@ -207,6 +211,8 @@ service cloud.firestore {
         (!('consentDataProcessing' in data) || data.consentDataProcessing is bool) &&
         (!('consentMedicalLimit' in data) || data.consentMedicalLimit is bool) &&
         (!('consentedAt' in data) || data.consentedAt == null || data.consentedAt is timestamp) &&
+        (!('userAgeGroup' in data) || data.userAgeGroup == null || (data.userAgeGroup is string && data.userAgeGroup in ['teen', 'twenties', 'forties'])) &&
+        (!('userGender' in data) || data.userGender == null || (data.userGender is string && data.userGender in ['female', 'male'])) &&
         (!('createdAt' in data) || data.createdAt is timestamp) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }

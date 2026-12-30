@@ -82,9 +82,24 @@ export function AdminScreen() {
           onPress={() => void runAdminSync()}
         />
         {adminStats ? (
-          <Text style={styles.muted}>
-            {`Pro: ${adminStats.activePro} · Plus: ${adminStats.activePlus} · Reports: ${adminStats.reportCount}`}
-          </Text>
+          <View style={styles.settingsSectionBody}>
+            <Text style={styles.muted}>
+              {`Pro: ${adminStats.activePro} · Plus: ${adminStats.activePlus} · Reports: ${adminStats.reportCount}`}
+            </Text>
+            {adminStats.memberStats ? (
+              <View style={styles.settingsSectionBody}>
+                <Text style={styles.cardTitle}>
+                  {`${text("memberDemographics")} (${text("totalMembers")}: ${adminStats.memberStats.totalProfiles})`}
+                </Text>
+                <Text style={styles.muted}>
+                  {`${text("teen")}: ${adminStats.memberStats.ageCounts.teen} · ${text("twenties")}: ${adminStats.memberStats.ageCounts.twenties} · ${text("forties")}: ${adminStats.memberStats.ageCounts.forties} · ${text("unsetLabel")}: ${adminStats.memberStats.ageCounts.unset}`}
+                </Text>
+                <Text style={styles.muted}>
+                  {`${text("genderFemale")}: ${adminStats.memberStats.genderCounts.female} · ${text("genderMale")}: ${adminStats.memberStats.genderCounts.male} · ${text("unsetLabel")}: ${adminStats.memberStats.genderCounts.unset}`}
+                </Text>
+              </View>
+            ) : null}
+          </View>
         ) : null}
       </SettingsSection>
       <SettingsSection title={text("manageFriends")} description={text("manageFriendsSub")}>

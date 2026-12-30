@@ -112,6 +112,37 @@ export function SettingsScreen() {
         />
         <Pill label={text("save")} compact onPress={() => void savePreferences()} />
       </SettingsSection>
+      <SettingsSection title={text("myInfo")} description={text("myInfoSub")}>
+        <Text style={styles.muted}>{text("myGender")}</Text>
+        <View style={styles.filterRow}>
+          <ChoicePill
+            label={text("male")}
+            active={data.preferences.myGender === "male"}
+            onPress={() => patchPreferences({ myGender: "male" })}
+          />
+          <ChoicePill
+            label={text("female")}
+            active={data.preferences.myGender === "female"}
+            onPress={() => patchPreferences({ myGender: "female" })}
+          />
+        </View>
+        <Text style={styles.muted}>{text("myAge")}</Text>
+        <View style={styles.filterRow}>
+          {([
+            ["teen", text("teen")],
+            ["twenties", text("twenties")],
+            ["forties", text("forties")],
+          ] as const).map(([value, label]) => (
+            <ChoicePill
+              key={value}
+              label={label}
+              active={data.preferences.myAge === value}
+              onPress={() => patchPreferences({ myAge: value })}
+            />
+          ))}
+        </View>
+        <Pill label={text("save")} compact onPress={() => void savePreferences()} />
+      </SettingsSection>
       <SettingsSection title={text("settingsGender")} description={text("settingsGenderSub")}>
         <View style={styles.filterRow}>
           {genderOptions.map(([value, label]) => (

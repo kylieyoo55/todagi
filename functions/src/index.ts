@@ -233,6 +233,8 @@ export const chat = onRequest(
       language?: string;
       uiLocale?: string;
       showTranslationHint?: boolean;
+      userAgeGroup?: string | null;
+      userGender?: string | null;
     };
 
     const chatLang = normalizeLanguage(body.language, "ko");
@@ -326,6 +328,14 @@ export const chat = onRequest(
     let history = safeHistory(body.history);
     let memory = typeof body.memory === "string" ? body.memory.slice(0, 3500) : "";
     let nickname = typeof body.nickname === "string" ? body.nickname.slice(0, 30) : "";
+    let userAgeGroup: "teen" | "twenties" | "forties" | null =
+      body.userAgeGroup === "teen" ||
+      body.userAgeGroup === "twenties" ||
+      body.userAgeGroup === "forties"
+        ? body.userAgeGroup
+        : null;
+    let userGender: "female" | "male" | null =
+      body.userGender === "female" || body.userGender === "male" ? body.userGender : null;
     let userMessageCount = 0;
     let allowLongTermMemory = true;
     let maxHistoryTurns = MAX_HISTORY;
@@ -338,6 +348,16 @@ export const chat = onRequest(
         return;
       }
       if (typeof profile.nickname === "string") nickname = profile.nickname;
+      if (
+        profile.userAgeGroup === "teen" ||
+        profile.userAgeGroup === "twenties" ||
+        profile.userAgeGroup === "forties"
+      ) {
+        userAgeGroup = profile.userAgeGroup;
+      }
+      if (profile.userGender === "female" || profile.userGender === "male") {
+        userGender = profile.userGender;
+      }
       const admin = await isAdminUser(user);
       const sub = await getUserSubscription(user.uid);
       const limits = getTierLimits(sub.tier, sub.pricingRegion, admin);
@@ -447,6 +467,8 @@ export const chat = onRequest(
           nickname,
           memory,
           recentAiReplies,
+          userAgeGroup,
+          userGender,
         });
         const raw = await generateTextWithGemini(system, history, effectiveChatLang, undefined, true);
         const parsed = splitReplyAndHint(raw, !character.isPet && expectHint);
@@ -1448,10 +1470,11 @@ export const syncAdmin = onRequest({ region: REGION, cors: true }, async (req, r
       { merge: true },
     );
 
-    const [charSnap, reportSnap, subSnap] = await Promise.all([
+    const [charSnap, reportSnap, subSnap, profileSnap] = await Promise.all([
       db.collection("characters").get(),
       db.collection("reports").get(),
       db.collection("adminSubscriptions").get(),
+      db.collection("profiles").get(),
     ]);
     let activePro = 0;
     let activePlus = 0;
@@ -1462,6 +1485,19 @@ export const syncAdmin = onRequest({ region: REGION, cors: true }, async (req, r
         else if (sd.tier === "plus") activePlus += 1;
       }
     }
+    const ageCounts = { teen: 0, twenties: 0, forties: 0, unset: 0 };
+    const genderCounts = { female: 0, male: 0, unset: 0 };
+    for (const d of profileSnap.docs) {
+      const pd = d.data();
+      if (pd.userAgeGroup === "teen") ageCounts.teen += 1;
+      else if (pd.userAgeGroup === "twenties") ageCounts.twenties += 1;
+      else if (pd.userAgeGroup === "forties") ageCounts.forties += 1;
+      else ageCounts.unset += 1;
+
+      if (pd.userGender === "female") genderCounts.female += 1;
+      else if (pd.userGender === "male") genderCounts.male += 1;
+      else genderCounts.unset += 1;
+    }
     res.json({
       ok: true,
       claimsSynced: true,
@@ -1470,6 +1506,11 @@ export const syncAdmin = onRequest({ region: REGION, cors: true }, async (req, r
         reportCount: reportSnap.size,
         activePro,
         activePlus,
+        memberStats: {
+          totalProfiles: profileSnap.size,
+          ageCounts,
+          genderCounts,
+        },
       },
     });
   } catch (error) {

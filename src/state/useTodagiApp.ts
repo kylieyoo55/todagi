@@ -34,6 +34,7 @@ import {
   signOutUser,
   submitCloudReport,
   syncAdminCloud,
+  syncProfileDemographics,
   syncProfilePreferences,
   uploadCustomFriendPhoto,
 } from "../../lib/firebase";
@@ -162,6 +163,11 @@ export function useTodagiApp() {
     reportCount: number;
     activePro: number;
     activePlus: number;
+    memberStats?: {
+      totalProfiles: number;
+      ageCounts: { teen: number; twenties: number; forties: number; unset: number };
+      genderCounts: { female: number; male: number; unset: number };
+    };
   } | null>(null);
   const [syncingAdmin, setSyncingAdmin] = useState(false);
   const [billingBusy, setBillingBusy] = useState(false);
@@ -579,6 +585,12 @@ export function useTodagiApp() {
               ...(typeof profile?.autoVoice === "boolean" && !current.preferences.gateDone
                 ? { autoVoice: profile.autoVoice }
                 : {}),
+              ...(profile?.userAgeGroup && !current.preferences.myAge
+                ? { myAge: profile.userAgeGroup }
+                : {}),
+              ...(profile?.userGender && !current.preferences.myGender
+                ? { myGender: profile.userGender }
+                : {}),
             },
             relationships: [...cloud.relationships, ...keptLocal],
             pastCharacterIds: Array.from(
@@ -586,6 +598,17 @@ export function useTodagiApp() {
             ),
           };
         });
+        const localPrefs = dataRef.current.preferences;
+        if (
+          localPrefs.myAge &&
+          localPrefs.myGender &&
+          (!profile?.userAgeGroup || !profile?.userGender)
+        ) {
+          void syncProfileDemographics({
+            userAgeGroup: localPrefs.myAge,
+            userGender: localPrefs.myGender,
+          }).catch(() => undefined);
+        }
         if (pendingContinuationCharacterId) {
           const continuation = cloud.relationships.find(
             (r) =>
@@ -829,10 +852,25 @@ export function useTodagiApp() {
   }
 
   function patchPreferences(patch: Partial<AppData["preferences"]>) {
-    setData((current) => ({
-      ...current,
-      preferences: { ...current.preferences, ...patch },
-    }));
+    setData((current) => {
+      const nextPrefs = { ...current.preferences, ...patch };
+      if (
+        patch.gateDone === true &&
+        authUser &&
+        firebaseConfigured &&
+        nextPrefs.myAge &&
+        nextPrefs.myGender
+      ) {
+        void syncProfileDemographics({
+          userAgeGroup: nextPrefs.myAge,
+          userGender: nextPrefs.myGender,
+        }).catch(() => undefined);
+      }
+      return {
+        ...current,
+        preferences: nextPrefs,
+      };
+    });
   }
 
   async function savePreferences() {
@@ -845,6 +883,8 @@ export function useTodagiApp() {
           preferredChatLang: data.preferences.chatLanguage,
           showTranslationHint: data.preferences.showTranslationHint,
           autoVoice: data.preferences.autoVoice,
+          userAgeGroup: data.preferences.myAge,
+          userGender: data.preferences.myGender,
         });
       }
       setNotice(text("saved"));
@@ -1187,6 +1227,8 @@ export function useTodagiApp() {
           history: historyBeforeBurst,
           tier: isAdmin ? "plus" : subscription.tier,
           longTermMemory: tierLimits.longTermMemory,
+          userAgeGroup: dataRef.current.preferences.myAge,
+          userGender: dataRef.current.preferences.myGender,
         });
         reply = result.reply;
         hint = result.hint;

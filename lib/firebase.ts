@@ -268,6 +268,8 @@ export interface CloudProfile {
   preferredChatLang?: Language;
   showTranslationHint?: boolean;
   autoVoice?: boolean;
+  userAgeGroup?: "teen" | "twenties" | "forties";
+  userGender?: Gender;
   consentedAt?: unknown;
 }
 
@@ -300,6 +302,11 @@ export async function loadCloudProfile(userId: string): Promise<CloudProfile | n
       showTranslationHint:
         typeof d.showTranslationHint === "boolean" ? d.showTranslationHint : undefined,
       autoVoice: typeof d.autoVoice === "boolean" ? d.autoVoice : undefined,
+      userAgeGroup:
+        d.userAgeGroup === "teen" || d.userAgeGroup === "twenties" || d.userAgeGroup === "forties"
+          ? d.userAgeGroup
+          : undefined,
+      userGender: d.userGender === "female" || d.userGender === "male" ? d.userGender : undefined,
       consentedAt: d.consentedAt ?? null,
     };
   } catch (error) {
@@ -314,6 +321,8 @@ export async function syncProfilePreferences(input: {
   preferredChatLang: Language;
   showTranslationHint: boolean;
   autoVoice: boolean;
+  userAgeGroup?: "teen" | "twenties" | "forties" | null;
+  userGender?: Gender | null;
 }): Promise<void> {
   if (!db || !auth?.currentUser) return;
   await setDoc(
@@ -324,6 +333,25 @@ export async function syncProfilePreferences(input: {
       preferredChatLang: input.preferredChatLang,
       showTranslationHint: input.showTranslationHint,
       autoVoice: input.autoVoice,
+      ...(input.userAgeGroup ? { userAgeGroup: input.userAgeGroup } : {}),
+      ...(input.userGender ? { userGender: input.userGender } : {}),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
+}
+
+/** Saves the user's own age group and gender to their profile (owner-only). */
+export async function syncProfileDemographics(input: {
+  userAgeGroup: "teen" | "twenties" | "forties";
+  userGender: Gender;
+}): Promise<void> {
+  if (!db || !auth?.currentUser) return;
+  await setDoc(
+    doc(db, "profiles", auth.currentUser.uid),
+    {
+      userAgeGroup: input.userAgeGroup,
+      userGender: input.userGender,
       updatedAt: serverTimestamp(),
     },
     { merge: true },
@@ -677,6 +705,8 @@ export async function sendChatRequest(input: {
   history: Array<{ role: "user" | "assistant"; content: string }>;
   tier?: "free" | "pro" | "plus";
   longTermMemory?: boolean;
+  userAgeGroup?: "teen" | "twenties" | "forties" | null;
+  userGender?: Gender | null;
 }): Promise<{ reply: string; hint?: string }> {
   const result = await callApi<{ reply?: string; hint?: string }>("/api/chat", input);
   if (!result.reply || !result.reply.trim()) {
@@ -1037,6 +1067,11 @@ export async function syncAdminCloud(): Promise<{
     reportCount: number;
     activePro: number;
     activePlus: number;
+    memberStats?: {
+      totalProfiles: number;
+      ageCounts: { teen: number; twenties: number; forties: number; unset: number };
+      genderCounts: { female: number; male: number; unset: number };
+    };
   };
 }> {
   return callFunction("syncAdmin", {});

@@ -281,6 +281,11 @@ const ko = {
   metricPaidUsers: "유료 구독자",
   upgrade: "업그레이드",
   loginRequiredForPlan: "결제하거나 친구를 저장하려면 먼저 로그인해 주세요.",
+  myInfo: "내 정보",
+  myInfoSub: "AI 친구가 내 연령대와 성별에 맞춰 더 자연스럽게 공감하고 대화해요.",
+  memberDemographics: "회원 연령대 · 성별 통계",
+  unsetLabel: "미설정",
+  totalMembers: "전체 회원",
 };
 
 export type TranslationKey = keyof typeof ko;
@@ -566,6 +571,11 @@ const en: Record<TranslationKey, string> = {
   metricPaidUsers: "Paid users",
   upgrade: "Upgrade",
   loginRequiredForPlan: "Please sign in first to subscribe or save custom friends.",
+  myInfo: "My info",
+  myInfoSub: "Helps AI friends match your life stage and chat naturally.",
+  memberDemographics: "Member age & gender breakdown",
+  unsetLabel: "Unset",
+  totalMembers: "Total members",
 };
 
 const ja: Record<TranslationKey, string> = {
@@ -740,6 +750,11 @@ const ja: Record<TranslationKey, string> = {
   metricPaidUsers: "有料会員",
   upgrade: "アップグレード",
   loginRequiredForPlan: "決済や保存にはログインが必要です。",
+  myInfo: "マイ情報",
+  myInfoSub: "AIの友達があなたの年代や性別に合った自然な会話をしてくれます。",
+  memberDemographics: "会員の年代・性別統計",
+  unsetLabel: "未設定",
+  totalMembers: "総会員数",
   noMemory: "保存された記憶はありません。",
   noActiveChats: "会話中の友達はいません。",
   noFriendsYet: "まだ友達がいません。気になる友達を探してみましょう。",
@@ -917,6 +932,11 @@ const zhCN: Record<TranslationKey, string> = {
   metricPaidUsers: "付费用户",
   upgrade: "升级",
   loginRequiredForPlan: "订阅或保存自定义好友前请先登录。",
+  myInfo: "我的资料",
+  myInfoSub: "帮助 AI 朋友根据你的年龄段和性别更自然地交流。",
+  memberDemographics: "会员年龄段与性别统计",
+  unsetLabel: "未设置",
+  totalMembers: "总会员数",
   noMemory: "暂无保存的记忆。",
   noActiveChats: "目前没有正在聊天的朋友。",
   noFriendsYet: "还没有好友，先去看看合拍的朋友吧。",
@@ -1037,6 +1057,11 @@ const id: Record<TranslationKey, string> = {
   customFriendSave: "Simpan teman",
   upgrade: "Upgrade",
   loginRequiredForPlan: "Silakan masuk dulu untuk berlangganan atau menyimpan teman.",
+  myInfo: "Info saya",
+  myInfoSub: "Membantu teman AI menyesuaikan topik dan gaya obrolan dengan usiamu.",
+  memberDemographics: "Statistik usia & gender anggota",
+  unsetLabel: "Belum diisi",
+  totalMembers: "Total anggota",
 };
 
 const es: Record<TranslationKey, string> = {
@@ -1147,6 +1172,11 @@ const es: Record<TranslationKey, string> = {
   customFriendSave: "Guardar amigo",
   upgrade: "Mejorar",
   loginRequiredForPlan: "Inicia sesión para suscribirte o guardar amigos.",
+  myInfo: "Mi información",
+  myInfoSub: "Ayuda a tus amigos IA a adaptar la conversación a tu etapa de vida.",
+  memberDemographics: "Estadísticas de edad y género",
+  unsetLabel: "Sin definir",
+  totalMembers: "Total de miembros",
 };
 
 const words: Record<Language, Record<TranslationKey, string>> = {

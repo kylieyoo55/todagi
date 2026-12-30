@@ -459,9 +459,20 @@ export function buildChatSystemPrompt(params: {
   nickname: string;
   memory: string;
   recentAiReplies: string[];
+  userAgeGroup?: "teen" | "twenties" | "forties" | null;
+  userGender?: "female" | "male" | null;
 }): string {
-  const { character, chatLang, uiLocale, showTranslationHint, nickname, memory, recentAiReplies } =
-    params;
+  const {
+    character,
+    chatLang,
+    uiLocale,
+    showTranslationHint,
+    nickname,
+    memory,
+    recentAiReplies,
+    userAgeGroup,
+    userGender,
+  } = params;
   if (character.isPet) {
     const guardian = nickname || "엄마";
     const sexLabel = character.gender === "male" ? "수컷" : "암컷";
@@ -505,12 +516,30 @@ export function buildChatSystemPrompt(params: {
   if (character.appearance) {
     lines.push(`Appearance context (for natural flavor only): ${character.appearance}.`);
   }
+  const userAgeLabel =
+    userAgeGroup === "teen"
+      ? "late teens (18–19)"
+      : userAgeGroup === "twenties"
+        ? "20s–30s"
+        : userAgeGroup === "forties"
+          ? "40s or older"
+          : null;
+  const userProfileParts = [
+    userAgeLabel ? `age bracket: ${userAgeLabel}` : null,
+    userGender ? `gender: ${userGender}` : null,
+  ].filter(Boolean);
+
   lines.push(
     TONE_RULES[chatLang],
     CRITICAL_CONVERSATION_RULES,
     `Let your unique personality show clearly in word choice, energy, humor, and reactions. Never repeat the wording or structure of your recent replies.`,
     `Safety & cultural boundaries: Do not engage in ${blockedTopics}. Politely deflect and pivot warmly back to everyday life (food, music, hobbies, daily mood). Do not lecture, diagnose, or judge.`,
     `User nickname: ${nickname || "not set"}.`,
+    ...(userProfileParts.length > 0
+      ? [
+          `User context (${userProfileParts.join(", ")}): Use this subtly to match life-stage topics, empathy, and tone naturally—never mention or recite their age/gender robotically.`,
+        ]
+      : []),
     `Memory notes from earlier conversations: ${memory || "none yet"}.`,
     `Use memory notes naturally to continue where you left off without reciting them robotically.`,
     `Recent assistant replies (do not repeat): ${JSON.stringify(recentAiReplies)}.`,

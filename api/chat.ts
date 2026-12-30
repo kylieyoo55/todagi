@@ -152,6 +152,8 @@ export async function POST(request: Request): Promise<Response> {
     showTranslationHint?: boolean;
     tier?: "free" | "pro" | "plus";
     longTermMemory?: boolean;
+    userAgeGroup?: string | null;
+    userGender?: string | null;
   };
   try {
     body = (await request.json()) as typeof body;
@@ -232,6 +234,14 @@ export async function POST(request: Request): Promise<Response> {
   const memory =
     allowLongTermMemory && typeof body.memory === "string" ? body.memory.slice(0, 3500) : "";
   const nickname = typeof body.nickname === "string" ? body.nickname.slice(0, 30) : "";
+  const userAgeGroup =
+    body.userAgeGroup === "teen" ||
+    body.userAgeGroup === "twenties" ||
+    body.userAgeGroup === "forties"
+      ? body.userAgeGroup
+      : null;
+  const userGender =
+    body.userGender === "female" || body.userGender === "male" ? body.userGender : null;
   const expectHint = Boolean(
     body.showTranslationHint && !character.isPet && effectiveChatLang !== uiLocale,
   );
@@ -249,6 +259,8 @@ export async function POST(request: Request): Promise<Response> {
       nickname,
       memory,
       recentAiReplies,
+      userAgeGroup,
+      userGender,
     });
     const raw = await generateTextWithGemini(system, history, effectiveChatLang);
     const parsed = splitReplyAndHint(raw, expectHint);
