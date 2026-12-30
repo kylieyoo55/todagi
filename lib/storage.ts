@@ -21,10 +21,13 @@ function isAppData(value: unknown): value is AppData {
     (candidate.ownerUserId === null || typeof candidate.ownerUserId === "string") &&
     typeof preferences === "object" &&
     typeof preferences.gateDone === "boolean" &&
-    (preferences.gender === "female" || preferences.gender === "male") &&
+    (preferences.gender === "female" ||
+      preferences.gender === "male" ||
+      preferences.gender === "any") &&
     (preferences.ageGroup === "teen" ||
       preferences.ageGroup === "twenties" ||
-      preferences.ageGroup === "forties") &&
+      preferences.ageGroup === "forties" ||
+      preferences.ageGroup === "any") &&
     isSupportedLanguage(preferences.language) &&
     isSupportedLanguage(preferences.chatLanguage) &&
     typeof preferences.showTranslationHint === "boolean" &&
@@ -66,12 +69,25 @@ function normalizeAppData(value: unknown): unknown {
   const regionFilter = isRegionFilter(rawPrefs.regionFilter)
     ? rawPrefs.regionFilter
     : DEFAULT_PREFERENCES.regionFilter;
+  const gender =
+    rawPrefs.gender === "female" || rawPrefs.gender === "male" || rawPrefs.gender === "any"
+      ? rawPrefs.gender
+      : DEFAULT_PREFERENCES.gender;
+  const ageGroup =
+    rawPrefs.ageGroup === "teen" ||
+    rawPrefs.ageGroup === "twenties" ||
+    rawPrefs.ageGroup === "forties" ||
+    rawPrefs.ageGroup === "any"
+      ? rawPrefs.ageGroup
+      : DEFAULT_PREFERENCES.ageGroup;
   return {
     ...candidate,
     ownerUserId: candidate.ownerUserId ?? null,
     preferences: {
       ...DEFAULT_PREFERENCES,
       ...rawPrefs,
+      gender,
+      ageGroup,
       language,
       chatLanguage,
       showTranslationHint:

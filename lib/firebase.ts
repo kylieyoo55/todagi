@@ -359,6 +359,7 @@ export async function loadEditableCharacterContent(
       ageGroup:
         d.ageGroup === "teen" || d.ageGroup === "forties" ? d.ageGroup : "twenties",
       regionPack:
+        d.regionPack === "en" ||
         d.regionPack === "jp" ||
         d.regionPack === "zh" ||
         d.regionPack === "id" ||
@@ -442,6 +443,7 @@ export async function seedCharactersToCloud(characters: Character[]): Promise<nu
         ageGroup:
           c.ageGroup === "teen" || c.ageGroup === "forties" ? c.ageGroup : "twenties",
         regionPack:
+          c.regionPack === "en" ||
           c.regionPack === "jp" ||
           c.regionPack === "zh" ||
           c.regionPack === "id" ||

@@ -17,7 +17,7 @@ rules_version = '2';
 //   - toneGuide: string (required, size 0..1000) - Prompt/tone guidance
 //   - gender: string (required, enum: 'female' | 'male')
 //   - ageGroup: string (required, enum: 'teen' | 'twenties' | 'forties')
-//   - regionPack: string (required, enum: 'kr' | 'jp' | 'zh' | 'id' | 'es')
+//   - regionPack: string (required, enum: 'kr' | 'en' | 'jp' | 'zh' | 'id' | 'es')
 //   - photoUrl: string (size <= 2000) | null (optional) - Photo URL
 //   - voiceId: string (optional, size <= 100) - TTS voice identifier
 //   - appearance: string (optional, size <= 500) - Appearance description
@@ -156,7 +156,7 @@ service cloud.firestore {
         data.toneGuide is string && data.toneGuide.size() <= 1000 &&
         data.gender is string && data.gender in ['female', 'male'] &&
         data.ageGroup is string && data.ageGroup in ['teen', 'twenties', 'forties'] &&
-        data.regionPack is string && data.regionPack in ['kr', 'jp', 'zh', 'id', 'es'] &&
+        data.regionPack is string && data.regionPack in ['kr', 'en', 'jp', 'zh', 'id', 'es'] &&
         (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 2000)) &&
         (!('voiceId' in data) || (data.voiceId is string && data.voiceId.size() <= 100)) &&
         (!('appearance' in data) || (data.appearance is string && data.appearance.size() <= 500)) &&

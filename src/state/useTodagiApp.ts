@@ -137,32 +137,14 @@ export function useTodagiApp() {
   const characters = useMemo(() => {
     const publicCatalog = displayCharacterCatalog.filter((c) => !c.adminOnly);
     const region = data.preferences.regionFilter;
-    if (region === "all") {
-      const exact = publicCatalog.filter(
-        (c) => c.gender === data.preferences.gender && c.ageGroup === data.preferences.ageGroup,
-      );
-      return exact.length > 0 ? exact : publicCatalog;
-    }
-    if (region === "kr") {
-      return publicCatalog.filter(
-        (c) =>
-          c.regionPack === "kr" &&
-          c.gender === data.preferences.gender &&
-          c.ageGroup === data.preferences.ageGroup,
-      );
-    }
-    // Global packs have 4 characters per region (even count), sorting preference matches first.
-    return [...publicCatalog]
-      .filter((c) => c.regionPack === region)
-      .sort((a, b) => {
-        const aScore =
-          (a.gender === data.preferences.gender ? 1 : 0) +
-          (a.ageGroup === data.preferences.ageGroup ? 1 : 0);
-        const bScore =
-          (b.gender === data.preferences.gender ? 1 : 0) +
-          (b.ageGroup === data.preferences.ageGroup ? 1 : 0);
-        return bScore - aScore;
-      });
+    const genderPref = data.preferences.gender;
+    const agePref = data.preferences.ageGroup;
+    return publicCatalog.filter((c) => {
+      const matchRegion = region === "all" || c.regionPack === region;
+      const matchGender = genderPref === "any" || c.gender === genderPref;
+      const matchAge = agePref === "any" || c.ageGroup === agePref;
+      return matchRegion && matchGender && matchAge;
+    });
   }, [
     displayCharacterCatalog,
     data.preferences.ageGroup,
@@ -1064,8 +1046,12 @@ export function useTodagiApp() {
     if (!isAdmin || !firebaseConfigured || seedingCharacters) return;
     setSeedingCharacters(true);
     try {
-      const count = await seedCharactersToCloud(characterCatalog);
-      setCharacterRowIds(characterCatalog.map((c) => c.id));
+      const missing = characterCatalog.filter((c) => !characterRowIds.includes(c.id));
+      const toSeed = missing.length > 0 ? missing : characterCatalog;
+      const count = await seedCharactersToCloud(toSeed);
+      setCharacterRowIds((current) =>
+        Array.from(new Set([...current, ...toSeed.map((c) => c.id)])),
+      );
       setNotice(`${count}명 등록 완료`);
     } catch (error) {
       showError(error);

@@ -46,6 +46,9 @@ export function AdminScreen() {
       character.ageGroup === adminAgeGroup,
   );
   const adminPets = characterCatalog.filter((character) => character.isPet);
+  const missingSeedCount = characterCatalog.filter(
+    (character) => !characterRowIds.includes(character.id),
+  ).length;
   return (
     <ScrollView contentContainerStyle={[styles.page, wide && styles.pageWide]}>
       <PageHeading title={text("admin")} subtitle={text("adminSub")} />
@@ -76,9 +79,13 @@ export function AdminScreen() {
         </View>
         {!characterRowsLoaded ? (
           <ActivityIndicator color={colors.ink} />
-        ) : characterRowIds.length === 0 ? (
+        ) : missingSeedCount > 0 ? (
           <View style={styles.settingsSectionBody}>
-            <Text style={styles.errorText}>{text("noCharacterSeed")}</Text>
+            <Text style={styles.errorText}>
+              {characterRowIds.length === 0
+                ? text("noCharacterSeed")
+                : `${missingSeedCount}명의 새 캐릭터가 Firestore에 아직 등록되지 않았어요.`}
+            </Text>
             <Pill
               label={seedingCharacters ? text("seedingCharacters") : text("seedCharacters")}
               disabled={seedingCharacters}

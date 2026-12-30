@@ -1,4 +1,4 @@
-import type { Language, RegionFilter } from "./types";
+import type { Language, RegionFilter, RegionPack } from "./types";
 
 /** Regular users stay text-only; admins (kylieyoo55@gmail.com) can test voice in chat. */
 export const ENABLE_VOICE_FOR_ALL = false;
@@ -16,11 +16,21 @@ export const SUPPORTED_LANGUAGES: readonly Language[] = [
 export const REGION_FILTERS: readonly RegionFilter[] = [
   "all",
   "kr",
+  "en",
   "jp",
   "zh",
   "id",
   "es",
 ] as const;
+
+export const LANGUAGE_TO_REGION_PACK: Record<Language, RegionPack> = {
+  ko: "kr",
+  en: "en",
+  ja: "jp",
+  "zh-CN": "zh",
+  id: "id",
+  es: "es",
+};
 
 export interface LanguageMeta {
   code: Language;

@@ -1,7 +1,7 @@
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { LANGUAGE_META, SUPPORTED_LANGUAGES } from "../../lib/config";
 import type { TranslationKey } from "../../lib/i18n";
-import type { AgeGroup } from "../../lib/types";
+import type { PreferredAgeGroup, PreferredGender } from "../../lib/types";
 import { ChoicePill } from "../components/ChoicePill";
 import { PageHeading } from "../components/PageHeading";
 import { Pill } from "../components/Pill";
@@ -27,7 +27,13 @@ export function SettingsScreen() {
     logOut,
     deleteAccount,
   } = useAppContext();
-  const ageOptions: Array<[AgeGroup, TranslationKey]> = [
+  const genderOptions: Array<[PreferredGender, TranslationKey]> = [
+    ["any", "anyGenderShort"],
+    ["female", "womenFriends"],
+    ["male", "menFriends"],
+  ];
+  const ageOptions: Array<[PreferredAgeGroup, TranslationKey]> = [
+    ["any", "anyAge"],
     ["teen", "teen"],
     ["twenties", "twenties"],
     ["forties", "forties"],
@@ -53,6 +59,18 @@ export function SettingsScreen() {
           style={styles.field}
         />
         <Pill label={text("save")} compact onPress={() => void savePreferences()} />
+      </SettingsSection>
+      <SettingsSection title={text("settingsGender")} description={text("settingsGenderSub")}>
+        <View style={styles.filterRow}>
+          {genderOptions.map(([value, label]) => (
+            <ChoicePill
+              key={value}
+              label={text(label)}
+              active={data.preferences.gender === value}
+              onPress={() => patchPreferences({ gender: value })}
+            />
+          ))}
+        </View>
       </SettingsSection>
       <SettingsSection title={text("settingsAge")} description={text("settingsAgeSub")}>
         <View style={styles.filterRow}>

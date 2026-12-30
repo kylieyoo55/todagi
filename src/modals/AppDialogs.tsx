@@ -1,5 +1,5 @@
 import { Modal, Pressable, Text } from "react-native";
-import { LANGUAGE_META, SUPPORTED_LANGUAGES } from "../../lib/config";
+import { LANGUAGE_META, LANGUAGE_TO_REGION_PACK, SUPPORTED_LANGUAGES } from "../../lib/config";
 import { ChoicePill } from "../components/ChoicePill";
 import { Pill } from "../components/Pill";
 import { useAppContext } from "../state/AppContext";
@@ -15,6 +15,7 @@ export function AppDialogs() {
     authUser,
     lang,
     chatLang,
+    data,
     patchPreferences,
     reportReason,
     setReportReason,
@@ -63,6 +64,9 @@ export function AppDialogs() {
                       patchPreferences({
                         language: code,
                         ...(chatLang === lang ? { chatLanguage: code } : {}),
+                        ...(data.preferences.regionFilter === LANGUAGE_TO_REGION_PACK[lang]
+                          ? { regionFilter: LANGUAGE_TO_REGION_PACK[code] }
+                          : {}),
                       });
                       setModal(null);
                     }}

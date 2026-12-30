@@ -3,7 +3,8 @@ import type { PhotoSource } from "./types";
 const fallbackPhoto: PhotoSource = require("../assets/logo-mark.png");
 
 /**
- * Bundled 3:4 portrait photos for all 64 characters (48 Korean + 16 global).
+ * Bundled 3:4 portrait photos for all 72 human characters (48 Korean + 8 English + 16 global)
+ * plus 5 admin-only Shih Tzu pet companions.
  * Static require() calls let Expo Metro bundle every image cleanly offline.
  */
 export const CHARACTER_PHOTOS: Record<string, PhotoSource> = {
@@ -61,6 +62,15 @@ export const CHARACTER_PHOTOS: Record<string, PhotoSource> = {
   "male-forties-6": require("../assets/characters/male-forties-6.jpg"),
   "male-forties-7": require("../assets/characters/male-forties-7.jpg"),
   "male-forties-8": require("../assets/characters/male-forties-8.jpg"),
+  // Global · English (8)
+  "global-en-chloe": require("../assets/characters/global-en-chloe.jpg"),
+  "global-en-maya": require("../assets/characters/global-en-maya.jpg"),
+  "global-en-hannah": require("../assets/characters/global-en-hannah.jpg"),
+  "global-en-elena": require("../assets/characters/global-en-elena.jpg"),
+  "global-en-liam": require("../assets/characters/global-en-liam.jpg"),
+  "global-en-noah": require("../assets/characters/global-en-noah.jpg"),
+  "global-en-lucas": require("../assets/characters/global-en-lucas.jpg"),
+  "global-en-daniel": require("../assets/characters/global-en-daniel.jpg"),
   // Global · Japan (4)
   "global-ja-minato": require("../assets/characters/global-ja-minato.jpg"),
   "global-ja-haruka": require("../assets/characters/global-ja-haruka.jpg"),

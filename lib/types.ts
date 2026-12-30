@@ -2,9 +2,11 @@
 export type PhotoSource = number | { uri: string };
 
 export type Gender = "female" | "male";
+export type PreferredGender = Gender | "any";
 export type AgeGroup = "teen" | "twenties" | "forties";
+export type PreferredAgeGroup = AgeGroup | "any";
 export type Language = "ko" | "en" | "ja" | "zh-CN" | "id" | "es";
-export type RegionPack = "kr" | "jp" | "zh" | "id" | "es";
+export type RegionPack = "kr" | "en" | "jp" | "zh" | "id" | "es";
 export type RegionFilter = "all" | RegionPack;
 export type RelationshipStatus = "trial" | "confirmed";
 
@@ -63,8 +65,8 @@ export interface Preferences {
   gateDone: boolean;
   myGender: Gender | null;
   myAge: AgeGroup | null;
-  gender: Gender;
-  ageGroup: AgeGroup;
+  gender: PreferredGender;
+  ageGroup: PreferredAgeGroup;
   /** UI locale for menus, buttons, and notices. */
   language: Language;
   /** Language the AI friend replies in (decoupled from UI locale). */
@@ -95,7 +97,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   language: "ko",
   chatLanguage: "ko",
   showTranslationHint: false,
-  regionFilter: "all",
+  regionFilter: "kr",
   nickname: "",
   autoVoice: false,
   consents: [false, false, false, false],

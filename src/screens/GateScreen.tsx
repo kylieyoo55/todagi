@@ -1,6 +1,6 @@
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { LANGUAGE_META, SUPPORTED_LANGUAGES } from "../../lib/config";
-import type { AgeGroup, Gender } from "../../lib/types";
+import { LANGUAGE_META, LANGUAGE_TO_REGION_PACK, SUPPORTED_LANGUAGES } from "../../lib/config";
+import type { AgeGroup, Gender, PreferredAgeGroup, PreferredGender } from "../../lib/types";
 import { ChoiceGroup } from "../components/ChoiceGroup";
 import { Pill } from "../components/Pill";
 import { useAppContext } from "../state/AppContext";
@@ -56,7 +56,13 @@ export function GateScreen() {
                     key={code}
                     accessibilityRole="radio"
                     accessibilityState={{ selected }}
-                    onPress={() => patchPreferences({ language: code, chatLanguage: code })}
+                    onPress={() =>
+                      patchPreferences({
+                        language: code,
+                        chatLanguage: code,
+                        regionFilter: LANGUAGE_TO_REGION_PACK[code],
+                      })
+                    }
                     style={[styles.languageCard, selected && styles.languageCardSelected]}
                   >
                     <Text style={styles.languageFlag}>{option.flag}</Text>
@@ -68,7 +74,15 @@ export function GateScreen() {
               })}
             </View>
             <View style={styles.gateActions}>
-              <Pill label={text("next")} onPress={() => setGateStep(1)} />
+              <Pill
+                label={text("next")}
+                onPress={() => {
+                  patchPreferences({
+                    regionFilter: LANGUAGE_TO_REGION_PACK[preferences.language],
+                  });
+                  setGateStep(1);
+                }}
+              />
             </View>
           </>
         ) : null}
@@ -115,9 +129,10 @@ export function GateScreen() {
               values={[
                 { label: text("womenFriends"), value: "female" },
                 { label: text("menFriends"), value: "male" },
+                { label: text("anyGender"), value: "any" },
               ]}
               selected={preferences.gender}
-              onSelect={(value) => patchPreferences({ gender: value as Gender })}
+              onSelect={(value) => patchPreferences({ gender: value as PreferredGender })}
             />
             <ChoiceGroup
               label={text("friendAge")}
@@ -125,9 +140,10 @@ export function GateScreen() {
                 { label: text("teen"), value: "teen" },
                 { label: text("twenties"), value: "twenties" },
                 { label: text("forties"), value: "forties" },
+                { label: text("anyAge"), value: "any" },
               ]}
               selected={preferences.ageGroup}
-              onSelect={(value) => patchPreferences({ ageGroup: value as AgeGroup })}
+              onSelect={(value) => patchPreferences({ ageGroup: value as PreferredAgeGroup })}
             />
             <View style={styles.gateActions}>
               <Pill
