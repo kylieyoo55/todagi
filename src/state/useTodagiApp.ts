@@ -10,7 +10,10 @@ import {
   cloudFunctionsConfigured,
   confirmCloudFriend,
   createCloudRelationship,
+  createStripeCheckoutSession,
+  createStripePortalSession,
   deleteCloudAccount,
+  deleteCustomFriendCloud,
   endCloudRelationship,
   ensureConsentAfterLogin,
   firebaseConfigured,
@@ -18,16 +21,28 @@ import {
   loadCloudData,
   loadCloudProfile,
   loadEditableCharacterContent,
+  loadUserCustomFriends,
+  loadUserSubscription,
+  loadUserUsage,
   migrateGuestData,
   pauseCloudTrial,
+  recordTurnUsageCloud,
   resumeCloudTrial,
+  saveCustomFriendCloud,
   seedCharactersToCloud,
   sendChatRequest,
   signOutUser,
   submitCloudReport,
+  syncAdminCloud,
   syncProfilePreferences,
+  uploadCustomFriendPhoto,
 } from "../../lib/firebase";
 import { t, type TranslationKey } from "../../lib/i18n";
+import {
+  getPricingRegionForLanguage,
+  getTierLimits,
+  todayUtcDate,
+} from "../../lib/pricing";
 import { classifySafetyMessage, SAFETY_REPLIES } from "../../lib/safety";
 import {
   clearGuestBackup,
@@ -42,13 +57,18 @@ import {
 import {
   type AgeGroup,
   type AppData,
+  type BillingInterval,
   type Character,
   DEFAULT_PREFERENCES,
   type Gender,
   type Message,
+  type PricingRegion,
+  type RegionPack,
   type Relationship,
+  type SubscriptionState,
+  type UsageState,
 } from "../../lib/types";
-import type { ModalName, ScreenName } from "./appTypes";
+import type { ModalName, ScreenName, UpgradeReason } from "./appTypes";
 import { useAuth } from "./useAuth";
 import { useCharacterEditor } from "./useCharacterEditor";
 import { useConversationMemory } from "./useConversationMemory";
@@ -113,19 +133,55 @@ export function useTodagiApp() {
   const [reportReason, setReportReason] = useState<TranslationKey>("inappropriate");
   const [reportMessageId, setReportMessageId] = useState<string | null>(null);
   const [guestId, setGuestId] = useState("");
+  const [subscription, setSubscription] = useState<SubscriptionState>({
+    tier: "free",
+    status: "free",
+    pricingRegion: "tier1_usd",
+    interval: null,
+    currentPeriodEndMs: null,
+    cancelAtPeriodEnd: false,
+    hasStripeCustomer: false,
+  });
+  const [usage, setUsage] = useState<UsageState>({
+    dailyTurnCount: 0,
+    dailyTtsChars: 0,
+    lastResetDate: todayUtcDate(),
+  });
+  const [customFriends, setCustomFriends] = useState<Character[]>([]);
+  const [upgradeReason, setUpgradeReason] = useState<UpgradeReason | null>(null);
+  const [customFriendModalOpen, setCustomFriendModalOpen] = useState(false);
+  const [editingCustomFriend, setEditingCustomFriend] = useState<Character | null>(null);
+  const [savingCustomFriend, setSavingCustomFriend] = useState(false);
+  const [adminStats, setAdminStats] = useState<{
+    characterCount: number;
+    reportCount: number;
+    activePro: number;
+    activePlus: number;
+  } | null>(null);
+  const [syncingAdmin, setSyncingAdmin] = useState(false);
+  const [billingBusy, setBillingBusy] = useState(false);
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const [gateStep, setGateStep] = useState<0 | 1 | 2>(0);
 
   const lang = data.preferences.language;
   const chatLang = data.preferences.chatLanguage;
-  const canUseVoice = isAdmin || ENABLE_VOICE_FOR_ALL;
+  const pricingRegion = getPricingRegionForLanguage(lang);
+  const tierLimits = getTierLimits(subscription.tier, pricingRegion, isAdmin);
+  const canUseVoice = isAdmin || ENABLE_VOICE_FOR_ALL || tierLimits.ttsDailyCharLimit > 0;
+  const activeUsage: UsageState =
+    usage.lastResetDate === todayUtcDate()
+      ? usage
+      : { dailyTurnCount: 0, dailyTtsChars: 0, lastResetDate: todayUtcDate() };
 
   const activeRelationship =
     data.relationships.find((relationship) => relationship.id === activeRelationshipId) ?? null;
 
   const displayCharacterCatalog = useMemo(
-    () => characterCatalog.map((character) => localizeCharacter(character, lang)),
-    [characterCatalog, lang],
+    () => [
+      ...characterCatalog.map((character) => localizeCharacter(character, lang)),
+      ...customFriends,
+    ],
+    [characterCatalog, customFriends, lang],
   );
   const activeCharacter = activeRelationship
     ? displayCharacterCatalog.find((character) => character.id === activeRelationship.characterId) ?? null
@@ -135,7 +191,7 @@ export function useTodagiApp() {
   ).length;
 
   const characters = useMemo(() => {
-    const publicCatalog = displayCharacterCatalog.filter((c) => !c.adminOnly);
+    const publicCatalog = displayCharacterCatalog.filter((c) => !c.adminOnly && !c.isCustom);
     const region = data.preferences.regionFilter;
     const genderPref = data.preferences.gender;
     const agePref = data.preferences.ageGroup;
@@ -237,17 +293,30 @@ export function useTodagiApp() {
   } = useVoice({
     screen,
     canUseVoice,
+    isAdmin,
+    ttsDailyCharLimit: tierLimits.ttsDailyCharLimit,
+    dailyTtsChars: activeUsage.dailyTtsChars,
     chatLang,
     text,
     setNotice,
     setDraft,
     canStartRecording: () => !trialExpired,
+    onRequireUpgrade: () => openUpgrade("tts"),
+    onTtsUsageUpdate: (nextCharsUsed) => {
+      const today = todayUtcDate();
+      setUsage((current) => ({
+        dailyTurnCount: current.lastResetDate === today ? current.dailyTurnCount : 0,
+        dailyTtsChars: nextCharsUsed,
+        lastResetDate: today,
+      }));
+    },
   });
 
   useConversationMemory({
     data,
     chatLang,
     guestId,
+    longTermMemory: tierLimits.longTermMemory,
     screen,
     activeRelationshipId,
     updateRelationship,
@@ -266,6 +335,7 @@ export function useTodagiApp() {
       "chat",
       "friends",
       "pet",
+      "pricing",
       "settings",
       "guidelines",
       "admin",
@@ -273,7 +343,12 @@ export function useTodagiApp() {
     Promise.all([readAppData(), getGuestId(), readSessionState()])
       .then(([saved, id, session]) => {
         if (!active) return;
-        if (saved) setData(saved);
+        if (saved) {
+          setData(saved);
+          if (saved.usage && saved.usage.lastResetDate === todayUtcDate()) {
+            setUsage(saved.usage);
+          }
+        }
         if (saved && session) {
           const matchedRel =
             session.activeRelationshipId &&
@@ -407,10 +482,18 @@ export function useTodagiApp() {
     let active = true;
     const sync = async () => {
       try {
-        const [initialCloud, profile] = await Promise.all([
+        const [initialCloud, profile, cloudSub, cloudUsage, cloudCustomFriends] = await Promise.all([
           loadCloudData(authUser.id),
           loadCloudProfile(authUser.id),
+          loadUserSubscription(authUser.id),
+          loadUserUsage(authUser.id),
+          loadUserCustomFriends(authUser.id),
         ]);
+        if (active) {
+          setSubscription(cloudSub);
+          setUsage(cloudUsage);
+          setCustomFriends(cloudCustomFriends);
+        }
         let cloud = initialCloud;
         const hasUnclaimedGuestData =
           data.ownerUserId === null &&
@@ -545,6 +628,201 @@ export function useTodagiApp() {
     setModal("trial");
   }, [activeRelationship?.id, activeRelationship?.status, screen, trialExpired]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const checkout = params.get("checkout");
+    if (!checkout) return;
+    if (checkout === "success") {
+      setNotice(text("checkoutSuccess"));
+      if (authUser && firebaseConfigured) {
+        void loadUserSubscription(authUser.id).then((sub) => setSubscription(sub));
+      }
+      setScreen("pricing");
+    } else if (checkout === "cancel") {
+      setNotice(text("checkoutCancelled"));
+      setScreen("pricing");
+    }
+    params.delete("checkout");
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState({}, "", nextUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authUser?.id]);
+
+  function openUpgrade(reason: UpgradeReason) {
+    setUpgradeReason(reason);
+    setModal("upgrade");
+  }
+
+  async function startCheckout(
+    tier: "pro" | "plus",
+    interval: BillingInterval,
+    region: PricingRegion,
+  ) {
+    if (!authUser || !firebaseConfigured) {
+      setNotice(text("loginRequiredForPlan"));
+      setScreen("auth");
+      return;
+    }
+    setBillingBusy(true);
+    try {
+      const url = await createStripeCheckoutSession({ tier, interval, pricingRegion: region });
+      if (typeof window !== "undefined") {
+        window.location.href = url;
+      }
+    } catch (error) {
+      showError(error);
+    } finally {
+      setBillingBusy(false);
+    }
+  }
+
+  async function openBillingPortal() {
+    if (!authUser || !firebaseConfigured) return;
+    setBillingBusy(true);
+    try {
+      const url = await createStripePortalSession();
+      if (typeof window !== "undefined") {
+        window.location.href = url;
+      }
+    } catch (error) {
+      showError(error);
+    } finally {
+      setBillingBusy(false);
+    }
+  }
+
+  function openCreateCustomFriend() {
+    setEditingCustomFriend(null);
+    setCustomFriendModalOpen(true);
+  }
+
+  function openEditCustomFriend(friend: Character) {
+    setEditingCustomFriend(friend);
+    setCustomFriendModalOpen(true);
+  }
+
+  async function saveCustomFriend(
+    draftInput: {
+      id?: string;
+      name: string;
+      personality: string;
+      bio: string;
+      toneGuide: string;
+      gender: Gender;
+      ageGroup: AgeGroup;
+      regionPack: RegionPack;
+      photoUrl?: string | null;
+    },
+    photoFile?: { uri: string; mimeType: string } | null,
+  ) {
+    if (!authUser || !firebaseConfigured) {
+      setCustomFriendModalOpen(false);
+      setNotice(text("loginRequiredForPlan"));
+      setScreen("auth");
+      return;
+    }
+    if (!isAdmin && tierLimits.customCharacterLimit <= 0) {
+      setCustomFriendModalOpen(false);
+      openUpgrade("custom_friend");
+      return;
+    }
+    if (
+      !draftInput.id &&
+      !isAdmin &&
+      customFriends.length >= tierLimits.customCharacterLimit
+    ) {
+      setCustomFriendModalOpen(false);
+      setNotice(text("customFriendLimitReached"));
+      openUpgrade("custom_friend");
+      return;
+    }
+    setSavingCustomFriend(true);
+    try {
+      let photoUrl = draftInput.photoUrl ?? null;
+      if (photoFile) {
+        const res = await fetch(photoFile.uri);
+        const buf = await res.arrayBuffer();
+        const uploadTargetId = draftInput.id ?? `draft-${Date.now()}`;
+        photoUrl = await uploadCustomFriendPhoto(
+          authUser.id,
+          uploadTargetId,
+          buf,
+          photoFile.mimeType || "image/jpeg",
+        );
+      }
+      const saved = await saveCustomFriendCloud({
+        ...draftInput,
+        photoUrl,
+      });
+      const asChar: Character = {
+        id: saved.id,
+        name: saved.name,
+        personality: saved.personality,
+        bio: saved.bio,
+        toneGuide: saved.toneGuide,
+        gender: saved.gender,
+        ageGroup: saved.ageGroup,
+        regionPack: saved.regionPack,
+        photoUrl: saved.photoUrl,
+        voice: saved.voiceId,
+        photo: saved.photoUrl ? { uri: saved.photoUrl } : require("../../assets/logo-mark.png"),
+        isCustom: true,
+        ownerUserId: authUser.id,
+        editCountThisMonth: saved.editCountThisMonth,
+        editMonthKey: saved.editMonthKey,
+        createdAt: saved.createdAt,
+      };
+      setCustomFriends((current) => [
+        asChar,
+        ...current.filter((item) => item.id !== asChar.id),
+      ]);
+      setCustomFriendModalOpen(false);
+      setEditingCustomFriend(null);
+      setNotice(text("customFriendSaved"));
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "";
+      if (msg.includes("custom_friend_upgrade_required") || msg.includes("custom_friend_limit_reached")) {
+        setCustomFriendModalOpen(false);
+        openUpgrade("custom_friend");
+      } else if (msg.includes("custom_friend_edit_limit_reached")) {
+        setNotice(text("customFriendEditLimitBody"));
+      } else {
+        showError(error);
+      }
+    } finally {
+      setSavingCustomFriend(false);
+    }
+  }
+
+  async function deleteCustomFriend(friendId: string) {
+    if (!authUser || !firebaseConfigured) return;
+    try {
+      await deleteCustomFriendCloud(friendId);
+      setCustomFriends((current) => current.filter((item) => item.id !== friendId));
+      setCustomFriendModalOpen(false);
+      setEditingCustomFriend(null);
+      setNotice(text("customFriendDeleted"));
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function runAdminSync() {
+    if (!isAdmin || !firebaseConfigured || syncingAdmin) return;
+    setSyncingAdmin(true);
+    try {
+      const result = await syncAdminCloud();
+      setAdminStats(result.stats);
+      setNotice(text("adminSyncDone"));
+    } catch (error) {
+      showError(error);
+    } finally {
+      setSyncingAdmin(false);
+    }
+  }
+
   function patchPreferences(patch: Partial<AppData["preferences"]>) {
     setData((current) => ({
       ...current,
@@ -599,7 +877,7 @@ export function useTodagiApp() {
       setScreen("chat");
       return;
     }
-    if (!isAdmin && confirmedFriendCount >= 2) {
+    if (!isAdmin && confirmedFriendCount >= tierLimits.maxActiveFriends) {
       showFriendLimit();
       return;
     }
@@ -632,7 +910,9 @@ export function useTodagiApp() {
       return;
     }
     const rawCharacter =
-      characterCatalog.find((item) => item.id === character.id) ?? character;
+      characterCatalog.find((item) => item.id === character.id) ??
+      customFriends.find((item) => item.id === character.id) ??
+      character;
     const effectiveChatLang = rawCharacter.isPet ? "ko" : chatLang;
     const greetingInChatLang = localizeCharacter(rawCharacter, effectiveChatLang).bio;
 
@@ -836,7 +1116,10 @@ export function useTodagiApp() {
       if (safety === "crisis" || safety === "sexual" || safety === "harmful") {
         reply = SAFETY_REPLIES[effectiveChatLang][safety];
       } else {
-        const rawChar = characterCatalog.find((item) => item.id === character.id) ?? character;
+        const rawChar =
+          characterCatalog.find((item) => item.id === character.id) ??
+          customFriends.find((item) => item.id === character.id) ??
+          character;
         const result = await sendChatRequest({
           relationshipId,
           characterId: character.id,
@@ -863,8 +1146,10 @@ export function useTodagiApp() {
             !character.isPet &&
             dataRef.current.preferences.showTranslationHint &&
             effectiveChatLang !== lang,
-          memory,
+          memory: tierLimits.longTermMemory ? memory : "",
           history: historyBeforeBurst,
+          tier: isAdmin ? "plus" : subscription.tier,
+          longTermMemory: tierLimits.longTermMemory,
         });
         reply = result.reply;
         hint = result.hint;
@@ -879,7 +1164,8 @@ export function useTodagiApp() {
       pendingBurstRef.current = null;
       setTypingRelationshipId(null);
       const replyId = addReply(reply, hint);
-      if (canUseVoice && dataRef.current.preferences.autoVoice) {
+      // Strict cost defense: auto-play TTS is strictly admin-only; regular users tap speaker (on-demand).
+      if (isAdmin && dataRef.current.preferences.autoVoice) {
         void speakReply(replyId, reply, character);
       }
     } catch (error) {
@@ -903,6 +1189,31 @@ export function useTodagiApp() {
     if (trialExpired) {
       setModal("trial");
       return;
+    }
+
+    const today = todayUtcDate();
+    const currentTurns = usage.lastResetDate === today ? usage.dailyTurnCount : 0;
+    if (!isAdmin && currentTurns >= tierLimits.dailyTurnLimit) {
+      openUpgrade("turns");
+      return;
+    }
+    const nextUsage: UsageState = {
+      dailyTurnCount: currentTurns + 1,
+      dailyTtsChars: usage.lastResetDate === today ? usage.dailyTtsChars : 0,
+      lastResetDate: today,
+    };
+    setUsage(nextUsage);
+    setData((current) => ({ ...current, usage: nextUsage }));
+    if (authUser && cloudFunctionsConfigured && !isAdmin) {
+      void recordTurnUsageCloud()
+        .then((res) => {
+          setUsage((curr) => ({
+            dailyTurnCount: res.dailyTurnCount,
+            dailyTtsChars: curr.lastResetDate === res.lastResetDate ? curr.dailyTtsChars : 0,
+            lastResetDate: res.lastResetDate,
+          }));
+        })
+        .catch(() => undefined);
     }
 
     const relationshipId = activeRelationship.id;
@@ -987,6 +1298,17 @@ export function useTodagiApp() {
     }
     setAuthUser(null);
     setIsAdmin(false);
+    setCustomFriends([]);
+    setSubscription({
+      tier: "free",
+      status: "free",
+      pricingRegion: "tier1_usd",
+      interval: null,
+      currentPeriodEndMs: null,
+      cancelAtPeriodEnd: false,
+      hasStripeCustomer: false,
+    });
+    setUsage({ dailyTurnCount: 0, dailyTtsChars: 0, lastResetDate: todayUtcDate() });
     try {
       const guestBackup = await readGuestBackup();
       if (guestBackup) {
@@ -1063,7 +1385,7 @@ export function useTodagiApp() {
   async function finishTrial(keepTalking: boolean) {
     if (!activeRelationship || busy) return;
     if (keepTalking) {
-      if (!isAdmin && confirmedFriendCount >= 2) {
+      if (!isAdmin && confirmedFriendCount >= tierLimits.maxActiveFriends) {
         setModal(null);
         showFriendLimit();
         return;
@@ -1191,6 +1513,28 @@ export function useTodagiApp() {
     confirmedFriendCount,
     characters,
     petCharacters,
+    customFriends,
+    subscription,
+    usage: activeUsage,
+    pricingRegion,
+    tierLimits,
+    upgradeReason,
+    setUpgradeReason,
+    openUpgrade,
+    startCheckout,
+    openBillingPortal,
+    billingBusy,
+    customFriendModalOpen,
+    setCustomFriendModalOpen,
+    editingCustomFriend,
+    savingCustomFriend,
+    openCreateCustomFriend,
+    openEditCustomFriend,
+    saveCustomFriend,
+    deleteCustomFriend,
+    adminStats,
+    syncingAdmin,
+    runAdminSync,
     elapsedSeconds,
     remainingSeconds,
     trialExpired,

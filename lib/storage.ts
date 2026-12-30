@@ -80,6 +80,23 @@ function normalizeAppData(value: unknown): unknown {
     rawPrefs.ageGroup === "any"
       ? rawPrefs.ageGroup
       : DEFAULT_PREFERENCES.ageGroup;
+  const rawUsage = (candidate as { usage?: unknown }).usage as Partial<NonNullable<AppData["usage"]>> | undefined;
+  const usage =
+    rawUsage &&
+    typeof rawUsage === "object" &&
+    typeof rawUsage.lastResetDate === "string"
+      ? {
+          dailyTurnCount:
+            typeof rawUsage.dailyTurnCount === "number" && Number.isFinite(rawUsage.dailyTurnCount)
+              ? Math.max(0, rawUsage.dailyTurnCount)
+              : 0,
+          dailyTtsChars:
+            typeof rawUsage.dailyTtsChars === "number" && Number.isFinite(rawUsage.dailyTtsChars)
+              ? Math.max(0, rawUsage.dailyTtsChars)
+              : 0,
+          lastResetDate: rawUsage.lastResetDate,
+        }
+      : undefined;
   return {
     ...candidate,
     ownerUserId: candidate.ownerUserId ?? null,
@@ -100,6 +117,7 @@ function normalizeAppData(value: unknown): unknown {
     pastCharacterIds: Array.isArray(candidate.pastCharacterIds)
       ? candidate.pastCharacterIds
       : [],
+    ...(usage ? { usage } : {}),
   };
 }
 

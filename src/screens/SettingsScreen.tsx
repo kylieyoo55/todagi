@@ -17,7 +17,13 @@ export function SettingsScreen() {
     setScreen,
     displayCharacterCatalog,
     authUser,
+    isAdmin,
     canUseVoice,
+    subscription,
+    usage,
+    tierLimits,
+    billingBusy,
+    openBillingPortal,
     lang,
     chatLang,
     text,
@@ -38,9 +44,55 @@ export function SettingsScreen() {
     ["twenties", "twenties"],
     ["forties", "forties"],
   ];
+  const turnsLeft = Math.max(0, tierLimits.dailyTurnLimit - usage.dailyTurnCount);
+  const ttsLimit = tierLimits.ttsDailyCharLimit;
+  const ttsLeft = Math.max(0, ttsLimit - usage.dailyTtsChars);
+  const ttsPercent = ttsLimit > 0 ? Math.min(100, Math.round((ttsLeft / ttsLimit) * 100)) : 0;
   return (
     <ScrollView contentContainerStyle={[styles.page, wide && styles.pageNarrow]}>
       <PageHeading title={text("settings")} />
+      <SettingsSection title={text("planAndUsage")}>
+        <Text style={styles.cardTitle}>
+          {subscription.tier === "plus"
+            ? text("planPlus")
+            : subscription.tier === "pro"
+              ? text("planPro")
+              : text("planFree")}
+        </Text>
+        <Text style={styles.bodyText}>
+          {isAdmin || subscription.tier !== "free"
+            ? text("dailyTurnsUnlimited")
+            : `${text("dailyTurnsLeft")}: ${turnsLeft} / ${tierLimits.dailyTurnLimit}`}
+        </Text>
+        {!isAdmin && ttsLimit > 0 ? (
+          <View style={styles.quotaGaugeWrap}>
+            <Text style={styles.muted}>
+              {`${text("dailyTtsLeft")}: ${ttsLeft.toLocaleString()} / ${ttsLimit.toLocaleString()}`}
+            </Text>
+            <View style={styles.quotaTrack}>
+              <View style={[styles.quotaFill, { width: `${ttsPercent}%` }]} />
+            </View>
+          </View>
+        ) : null}
+        <View style={styles.filterRowCompact}>
+          <Pill
+            label={text("viewPlans")}
+            compact
+            inline
+            onPress={() => setScreen("pricing")}
+          />
+          {subscription.hasStripeCustomer ? (
+            <Pill
+              label={text("manageSubscription")}
+              compact
+              inline
+              variant="outline"
+              disabled={billingBusy}
+              onPress={() => void openBillingPortal()}
+            />
+          ) : null}
+        </View>
+      </SettingsSection>
       <SettingsSection title={text("account")}>
         <Text style={styles.bodyText}>{authUser?.email ?? text("guest")}</Text>
         <Text style={styles.muted}>{authUser ? "" : text("loginHint")}</Text>
@@ -124,7 +176,7 @@ export function SettingsScreen() {
           </Pressable>
         ) : null}
       </SettingsSection>
-      {canUseVoice ? (
+      {isAdmin ? (
         <SettingsSection title={text("sound")} description={text("adminVoiceBadge")}>
           <Pressable
             style={styles.switchRow}

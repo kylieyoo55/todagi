@@ -6,12 +6,14 @@ export type ScreenName =
   | "friends"
   | "pet"
   | "chat"
+  | "pricing"
   | "settings"
   | "guidelines"
   | "auth"
   | "admin";
 
-export type ModalName = "trial" | "report" | "rechat" | "language" | null;
+export type ModalName = "trial" | "report" | "rechat" | "language" | "upgrade" | null;
+export type UpgradeReason = "turns" | "tts" | "custom_friend" | "friends";
 export type CharacterDraft = {
   id: string;
   name: string;

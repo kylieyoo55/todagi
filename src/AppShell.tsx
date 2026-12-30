@@ -11,8 +11,10 @@ import { GuidelinesScreen } from "./screens/GuidelinesScreen";
 import { Header } from "./screens/Header";
 import { AppDialogs } from "./modals/AppDialogs";
 import { CharacterEditorModal } from "./modals/CharacterEditorModal";
+import { CustomFriendModal } from "./modals/CustomFriendModal";
 import { HomeScreen } from "./screens/HomeScreen";
 import { PetScreen } from "./screens/PetScreen";
+import { PricingScreen } from "./screens/PricingScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { useAppContext } from "./state/AppContext";
 import { styles } from "./styles";
@@ -63,6 +65,8 @@ return (
             ? <FriendsScreen />
             : screen === "pet"
               ? <PetScreen />
+              : screen === "pricing"
+                ? <PricingScreen />
               : screen === "settings"
               ? <SettingsScreen />
               : screen === "guidelines"
@@ -81,6 +85,7 @@ return (
 
     <AppDialogs />
     <CharacterEditorModal />
+    <CustomFriendModal />
     {notice ? (
       <Pressable
         style={[styles.notice, screen === "chat" && styles.noticeAboveComposer]}

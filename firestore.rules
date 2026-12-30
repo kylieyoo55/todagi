@@ -68,6 +68,18 @@ rules_version = '2';
 // Document ID: {characterId}
 // Access: Owner read; all client writes denied (server-only via Cloud Functions).
 //
+// Collection: users/{uid}/billing
+// Document ID: {docId} (docs: subscription, usage)
+// Access: Owner read; all client writes denied (server-only via Cloud Functions / Admin SDK).
+//
+// Collection: users/{uid}/customFriends
+// Document ID: {friendId}
+// Access: Owner read; all client writes denied (server-only via Cloud Functions / Admin SDK).
+//
+// Collection: adminSubscriptions
+// Document ID: {uid}
+// Access: Admin read; all client writes denied (server-only via Cloud Functions / Admin SDK).
+//
 // Collection: reports
 // Document ID: {reportId}
 // Access: Admin read; all client writes denied (server-only via Cloud Functions).
@@ -268,6 +280,24 @@ service cloud.firestore {
     // Guest rate-limit tracking; server-only.
     match /guestRateLimits/{guestId} {
       allow read, write: if false;
+    }
+
+    // Billing subscription and daily usage quotas; owner read only, server-only writes.
+    match /users/{uid}/billing/{docId} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    // User-created custom friends; owner read only, server-only writes via Cloud Functions.
+    match /users/{uid}/customFriends/{friendId} {
+      allow read: if isOwner(uid);
+      allow write: if false;
+    }
+
+    // Admin subscription summary mirror; admin read only, server-only writes via webhook.
+    match /adminSubscriptions/{uid} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // Default deny-all fallback for any unmatched document path.

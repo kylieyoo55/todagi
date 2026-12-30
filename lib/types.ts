@@ -1,3 +1,6 @@
+import type { BillingInterval, PricingRegion, SubscriptionTier } from "./pricing";
+export type { BillingInterval, PricingRegion, SubscriptionTier };
+
 /** A bundled image (require) or an uploaded photo's URL. */
 export type PhotoSource = number | { uri: string };
 
@@ -36,6 +39,28 @@ export interface Character {
   isPet?: boolean;
   /** True when only admin accounts may see and chat with this character. */
   adminOnly?: boolean;
+  /** True for user-created custom friends. */
+  isCustom?: boolean;
+  ownerUserId?: string;
+  editCountThisMonth?: number;
+  editMonthKey?: string;
+  createdAt?: number;
+}
+
+export interface SubscriptionState {
+  tier: SubscriptionTier;
+  status: "free" | "active" | "trialing" | "past_due" | "canceled";
+  pricingRegion: PricingRegion;
+  interval: BillingInterval | null;
+  currentPeriodEndMs: number | null;
+  cancelAtPeriodEnd: boolean;
+  hasStripeCustomer: boolean;
+}
+
+export interface UsageState {
+  dailyTurnCount: number;
+  dailyTtsChars: number;
+  lastResetDate: string;
 }
 
 export interface Message {
@@ -86,6 +111,7 @@ export interface AppData {
   preferences: Preferences;
   relationships: Relationship[];
   pastCharacterIds: string[];
+  usage?: UsageState;
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {

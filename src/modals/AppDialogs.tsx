@@ -21,6 +21,7 @@ export function AppDialogs() {
     setReportReason,
     reportMessageId,
     activeRelationship,
+    upgradeReason,
     text,
     startFriend,
     submitReport,
@@ -125,6 +126,40 @@ export function AppDialogs() {
                   setModal(null);
                 }}
               />
+            </>
+          ) : null}
+          {modal === "upgrade" ? (
+            <>
+              <Text style={styles.modalTitle}>
+                {text(
+                  upgradeReason === "tts"
+                    ? "ttsUpgradeTitle"
+                    : upgradeReason === "custom_friend"
+                      ? "customFriendUpgradeTitle"
+                      : upgradeReason === "friends"
+                        ? "friendsUpgradeTitle"
+                        : "turnUpgradeTitle",
+                )}
+              </Text>
+              <Text style={styles.modalSub}>
+                {text(
+                  upgradeReason === "tts"
+                    ? "ttsUpgradeBody"
+                    : upgradeReason === "custom_friend"
+                      ? "customFriendUpgradeBody"
+                      : upgradeReason === "friends"
+                        ? "friendsUpgradeBody"
+                        : "turnUpgradeBody",
+                )}
+              </Text>
+              <Pill
+                label={text("viewPlans")}
+                onPress={() => {
+                  setModal(null);
+                  setScreen("pricing");
+                }}
+              />
+              <Pill label={text("close")} variant="outline" onPress={() => setModal(null)} />
             </>
           ) : null}
           {modal === "report" && activeRelationship ? (

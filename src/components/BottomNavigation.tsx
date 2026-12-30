@@ -20,6 +20,7 @@ export function BottomNavigation({
   const labels: Array<[ScreenName, TranslationKey, string]> = [
     ["home", "findFriends", "⌕"],
     ["friends", "myFriends", "♡"],
+    ["pricing", "pricingTab", "✦"],
     ["settings", "settings", "⚙"],
   ];
   return (

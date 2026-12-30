@@ -13,6 +13,7 @@ export function useConversationMemory({
   data,
   chatLang,
   guestId,
+  longTermMemory,
   screen,
   activeRelationshipId,
   updateRelationship,
@@ -20,6 +21,7 @@ export function useConversationMemory({
   data: AppData;
   chatLang: Language;
   guestId: string;
+  longTermMemory: boolean;
   screen: ScreenName;
   activeRelationshipId: string | null;
   updateRelationship: (id: string, update: (relationship: Relationship) => Relationship) => void;
@@ -30,11 +32,14 @@ export function useConversationMemory({
   chatLangRef.current = chatLang;
   const guestIdRef = useRef(guestId);
   guestIdRef.current = guestId;
+  const longTermMemoryRef = useRef(longTermMemory);
+  longTermMemoryRef.current = longTermMemory;
   const chatStartCountRef = useRef(new Map<string, number>());
   const summarizingRef = useRef(new Set<string>());
   const openChatRef = useRef<string | null>(null);
 
   async function saveConversationMemory(relationshipId: string) {
+    if (!longTermMemoryRef.current) return;
     const relationship = dataRef.current.relationships.find((item) => item.id === relationshipId);
     if (!relationship || summarizingRef.current.has(relationshipId)) return;
     const count = relationship.messages.length;

@@ -70,7 +70,7 @@ export function MessageBubble({ message }: { message: Message }) {
         </View>
         <View style={[styles.messageMeta, mine && styles.messageMetaMine]}>
           <Text style={styles.messageTime}>{time}</Text>
-          {!mine && canUseVoice ? (
+          {!mine ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={text(isSpeaking ? "stopVoice" : "playVoice")}

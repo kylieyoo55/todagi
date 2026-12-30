@@ -27,6 +27,9 @@ export function AdminScreen() {
     setAdminAgeGroup,
     setEditingCharacterId,
     isAdmin,
+    adminStats,
+    syncingAdmin,
+    runAdminSync,
     text,
   } = useAppContext();
   if (!isAdmin) {
@@ -54,10 +57,36 @@ export function AdminScreen() {
       <PageHeading title={text("admin")} subtitle={text("adminSub")} />
       <Text style={styles.adminNotice}>{text("adminVoiceBadge")}</Text>
       <View style={styles.metricsRow}>
-        <MetricCard label={text("metricAllFriends")} value={String(characterCatalog.length)} />
+        <MetricCard
+          label={text("metricAllFriends")}
+          value={String(adminStats?.characterCount ?? characterCatalog.length)}
+        />
         <MetricCard label={text("metricActiveChats")} value={String(data.relationships.length)} />
-        <MetricCard label={text("metricReports")} value="—" />
+        <MetricCard
+          label={text("metricReports")}
+          value={adminStats ? String(adminStats.reportCount) : "—"}
+        />
+        <MetricCard
+          label={text("metricPaidUsers")}
+          value={
+            adminStats
+              ? `${adminStats.activePro + adminStats.activePlus}`
+              : "—"
+          }
+        />
       </View>
+      <SettingsSection title={text("adminSyncTitle")} description={text("adminSyncSub")}>
+        <Pill
+          label={syncingAdmin ? text("adminSyncing") : text("adminSyncButton")}
+          disabled={syncingAdmin}
+          onPress={() => void runAdminSync()}
+        />
+        {adminStats ? (
+          <Text style={styles.muted}>
+            {`Pro: ${adminStats.activePro} · Plus: ${adminStats.activePlus} · Reports: ${adminStats.reportCount}`}
+          </Text>
+        ) : null}
+      </SettingsSection>
       <SettingsSection title={text("manageFriends")} description={text("manageFriendsSub")}>
         <View style={styles.filterRow}>
           <ChoicePill label={text("menFriends")} active={adminGender === "male"} onPress={() => setAdminGender("male")} />

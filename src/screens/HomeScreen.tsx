@@ -44,6 +44,10 @@ export function HomeScreen() {
     confirmedFriendCount,
     scrollRef,
     characters,
+    customFriends,
+    tierLimits,
+    openCreateCustomFriend,
+    openEditCustomFriend,
     text,
     patchPreferences,
     startFriend,
@@ -191,8 +195,8 @@ export function HomeScreen() {
               const relationship = data.relationships.find(
                 (item) => item.characterId === character.id,
               );
-              const active = relationship?.status === "confirmed";
-              const locked = !isAdmin && confirmedFriendCount >= 2 && !active;
+            const active = relationship?.status === "confirmed";
+            const locked = !isAdmin && confirmedFriendCount >= tierLimits.maxActiveFriends && !active;
               return (
                 <CharacterCard
                   key={character.id}
@@ -210,6 +214,52 @@ export function HomeScreen() {
               );
             })}
           </View>
+        )}
+      </View>
+      <View style={[styles.friendsSection, wide && styles.friendsSectionWide]}>
+        <View style={styles.customHeaderRow}>
+          <Text style={styles.sectionTitleSmall}>{`✨ ${text("myCustomFriends")}`}</Text>
+          <Pill
+            label={`+ ${text("createCustomFriend")}`}
+            compact
+            inline
+            variant="continuing"
+            onPress={openCreateCustomFriend}
+          />
+        </View>
+        {customFriends.length > 0 ? (
+          <View style={[styles.characterGrid, wide && styles.characterGridWide]}>
+            {customFriends.map((character, index) => {
+              const relationship = data.relationships.find(
+                (item) => item.characterId === character.id,
+              );
+              const active = relationship?.status === "confirmed";
+              return (
+                <View key={character.id} style={wide ? styles.customCardWrapWide : styles.customCardWrap}>
+                  <CharacterCard
+                    character={character}
+                    wide={wide}
+                    priority={index < 2}
+                    active={active}
+                    isContinuing={!!relationship}
+                    busy={busy}
+                    locked={false}
+                    onStart={() => startFriend(character)}
+                    chatLabel={text(busy ? "startingChat" : relationship ? "continueChat" : "chatNow")}
+                    myFriendLabel={text("myCustomFriends")}
+                  />
+                  <Pill
+                    label={text("edit")}
+                    compact
+                    variant="outline"
+                    onPress={() => openEditCustomFriend(character)}
+                  />
+                </View>
+              );
+            })}
+          </View>
+        ) : (
+          <Text style={styles.muted}>{text("customFriendPreviewNote")}</Text>
         )}
       </View>
       <View style={styles.howSection}>

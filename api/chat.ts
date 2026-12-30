@@ -17,7 +17,7 @@ import {
   type RegionPack,
 } from "./_shared";
 
-const MAX_HISTORY = 20;
+const MAX_HISTORY = 30;
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
 
@@ -36,10 +36,10 @@ interface IncomingCharacter {
   adminOnly?: boolean;
 }
 
-function safeHistory(value: unknown): ChatMessage[] {
+function safeHistory(value: unknown, limit = MAX_HISTORY): ChatMessage[] {
   if (!Array.isArray(value)) return [];
   return value
-    .slice(-MAX_HISTORY)
+    .slice(-limit)
     .filter(
       (item): item is ChatMessage =>
         !!item &&
@@ -150,6 +150,8 @@ export async function POST(request: Request): Promise<Response> {
     language?: string;
     uiLocale?: string;
     showTranslationHint?: boolean;
+    tier?: "free" | "pro" | "plus";
+    longTermMemory?: boolean;
   };
   try {
     body = (await request.json()) as typeof body;
@@ -221,10 +223,14 @@ export async function POST(request: Request): Promise<Response> {
     return jsonResponse({ reply: SAFETY_REPLIES[effectiveChatLang][safety] }, 200, request);
   }
 
-  const history = [...safeHistory(body.history), { role: "user" as const, content }].slice(
-    -MAX_HISTORY,
+  const tierLimit =
+    body.tier === "plus" ? 30 : body.tier === "pro" ? 20 : 10;
+  const allowLongTermMemory = body.longTermMemory !== false && body.tier !== "free";
+  const history = [...safeHistory(body.history, tierLimit), { role: "user" as const, content }].slice(
+    -tierLimit,
   );
-  const memory = typeof body.memory === "string" ? body.memory.slice(0, 3500) : "";
+  const memory =
+    allowLongTermMemory && typeof body.memory === "string" ? body.memory.slice(0, 3500) : "";
   const nickname = typeof body.nickname === "string" ? body.nickname.slice(0, 30) : "";
   const expectHint = Boolean(
     body.showTranslationHint && !character.isPet && effectiveChatLang !== uiLocale,

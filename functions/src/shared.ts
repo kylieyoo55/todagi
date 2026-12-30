@@ -12,6 +12,150 @@ if (getApps().length === 0) {
 export const db = getFirestore();
 export const auth = getAuth();
 export const geminiApiKey = defineSecret("GEMINI_API_KEY");
+export const stripeSecretKey = defineSecret("STRIPE_SECRET_KEY");
+export const stripeWebhookSecret = defineSecret("STRIPE_WEBHOOK_SECRET");
+
+export type SubscriptionTier = "free" | "pro" | "plus";
+export type BillingInterval = "month" | "year";
+export type PricingRegion = "tier1_usd" | "tier2_krw" | "tier2_jpy" | "tier3_usd";
+
+export interface RegionalPriceSpec {
+  region: PricingRegion;
+  label: string;
+  currency: "usd" | "krw" | "jpy";
+  proMonthlyAmount: number;
+  proYearlyAmount: number;
+  plusMonthlyAmount: number;
+  plusYearlyAmount: number;
+  proTtsChars: number;
+  plusTtsChars: number;
+}
+
+export const REGIONAL_PRICING: Record<PricingRegion, RegionalPriceSpec> = {
+  tier1_usd: {
+    region: "tier1_usd",
+    label: "Global / USD",
+    currency: "usd",
+    proMonthlyAmount: 899,
+    proYearlyAmount: 8999,
+    plusMonthlyAmount: 1499,
+    plusYearlyAmount: 14999,
+    proTtsChars: 1500,
+    plusTtsChars: 5000,
+  },
+  tier2_krw: {
+    region: "tier2_krw",
+    label: "Korea / KRW",
+    currency: "krw",
+    proMonthlyAmount: 7900,
+    proYearlyAmount: 79000,
+    plusMonthlyAmount: 13900,
+    plusYearlyAmount: 139000,
+    proTtsChars: 1500,
+    plusTtsChars: 5000,
+  },
+  tier2_jpy: {
+    region: "tier2_jpy",
+    label: "Japan / JPY",
+    currency: "jpy",
+    proMonthlyAmount: 1100,
+    proYearlyAmount: 11000,
+    plusMonthlyAmount: 1980,
+    plusYearlyAmount: 19800,
+    proTtsChars: 1500,
+    plusTtsChars: 5000,
+  },
+  tier3_usd: {
+    region: "tier3_usd",
+    label: "SEA & LatAm / USD",
+    currency: "usd",
+    proMonthlyAmount: 399,
+    proYearlyAmount: 3999,
+    plusMonthlyAmount: 699,
+    plusYearlyAmount: 6999,
+    proTtsChars: 0,
+    plusTtsChars: 3000,
+  },
+};
+
+export interface TierLimits {
+  dailyTurnLimit: number;
+  ttsDailyCharLimit: number;
+  customCharacterLimit: number;
+  customEditsPerMonth: number;
+  maxActiveFriends: number;
+  longTermMemory: boolean;
+  maxHistoryTurns: number;
+}
+
+export function getTierLimits(
+  tier: SubscriptionTier,
+  region: PricingRegion,
+  isAdmin = false,
+): TierLimits {
+  if (isAdmin) {
+    return {
+      dailyTurnLimit: 999999,
+      ttsDailyCharLimit: 999999,
+      customCharacterLimit: 50,
+      customEditsPerMonth: 999,
+      maxActiveFriends: 999,
+      longTermMemory: true,
+      maxHistoryTurns: 30,
+    };
+  }
+  if (tier === "plus") {
+    return {
+      dailyTurnLimit: 300,
+      ttsDailyCharLimit: region === "tier3_usd" ? 3000 : 5000,
+      customCharacterLimit: 5,
+      customEditsPerMonth: 999,
+      maxActiveFriends: 100,
+      longTermMemory: true,
+      maxHistoryTurns: 30,
+    };
+  }
+  if (tier === "pro") {
+    return {
+      dailyTurnLimit: 250,
+      ttsDailyCharLimit: region === "tier3_usd" ? 0 : 1500,
+      customCharacterLimit: 2,
+      customEditsPerMonth: 1,
+      maxActiveFriends: 100,
+      longTermMemory: true,
+      maxHistoryTurns: 20,
+    };
+  }
+  return {
+    dailyTurnLimit: 15,
+    ttsDailyCharLimit: 0,
+    customCharacterLimit: 0,
+    customEditsPerMonth: 0,
+    maxActiveFriends: 2,
+    longTermMemory: false,
+    maxHistoryTurns: 10,
+  };
+}
+
+export function todayUtcDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function currentMonthKey(): string {
+  return new Date().toISOString().slice(0, 7);
+}
+
+export function normalizePricingRegion(value: unknown): PricingRegion {
+  if (
+    value === "tier1_usd" ||
+    value === "tier2_krw" ||
+    value === "tier2_jpy" ||
+    value === "tier3_usd"
+  ) {
+    return value;
+  }
+  return "tier1_usd";
+}
 
 export const SUPPORTED_LANGUAGES = ["ko", "en", "ja", "zh-CN", "id", "es"] as const;
 export type Language = (typeof SUPPORTED_LANGUAGES)[number];

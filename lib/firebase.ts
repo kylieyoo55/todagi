@@ -36,7 +36,17 @@ import {
 } from "firebase/storage";
 import { Platform } from "react-native";
 import { ADMIN_EMAIL } from "./config";
-import type { Character, Gender, Language, RegionPack } from "./types";
+import { todayUtcDate } from "./pricing";
+import type {
+  BillingInterval,
+  Character,
+  Gender,
+  Language,
+  PricingRegion,
+  RegionPack,
+  SubscriptionState,
+  UsageState,
+} from "./types";
 
 const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
@@ -665,6 +675,8 @@ export async function sendChatRequest(input: {
   showTranslationHint: boolean;
   memory: string;
   history: Array<{ role: "user" | "assistant"; content: string }>;
+  tier?: "free" | "pro" | "plus";
+  longTermMemory?: boolean;
 }): Promise<{ reply: string; hint?: string }> {
   const result = await callApi<{ reply?: string; hint?: string }>("/api/chat", input);
   if (!result.reply || !result.reply.trim()) {
@@ -718,18 +730,27 @@ export async function transcribeAudioWithGoogle(input: {
 
 /**
  * Returns an audio source for Google Voice TTS (gemini-3.8-flash-lite-tts).
- * Admin-only by default on the server.
+ * Signed-in users route through Firebase Cloud Function `voiceTts` so daily
+ * TTS character quotas are enforced authoritatively server-side.
  */
 export async function getReplyAudioSource(input: {
   text: string;
   voiceId: string;
   language: Language;
-}): Promise<{ uri: string; headers?: Record<string, string> }> {
+}): Promise<{
+  uri: string;
+  headers?: Record<string, string>;
+  charsUsed?: number;
+  charsLimit?: number;
+}> {
   const token = await getIdToken();
   const headers: Record<string, string> = token
     ? { Authorization: `Bearer ${token}` }
     : {};
-  const endpoint = `${getApiBaseUrl()}/api/voice-tts`;
+  const useCloudFunction = Boolean(firebaseConfigured && auth?.currentUser && FUNCTIONS_BASE_URL);
+  const endpoint = useCloudFunction
+    ? `${FUNCTIONS_BASE_URL}/voiceTts`
+    : `${getApiBaseUrl()}/api/voice-tts`;
 
   if (Platform.OS === "web") {
     const response = await fetch(endpoint, {
@@ -745,7 +766,13 @@ export async function getReplyAudioSource(input: {
           : "Voice generation failed.";
       throw new Error(message);
     }
-    return { uri: URL.createObjectURL(await response.blob()) };
+    const usedRaw = response.headers.get("X-TTS-Chars-Used");
+    const limitRaw = response.headers.get("X-TTS-Chars-Limit");
+    return {
+      uri: URL.createObjectURL(await response.blob()),
+      ...(usedRaw !== null && Number.isFinite(Number(usedRaw)) ? { charsUsed: Number(usedRaw) } : {}),
+      ...(limitRaw !== null && Number.isFinite(Number(limitRaw)) ? { charsLimit: Number(limitRaw) } : {}),
+    };
   }
 
   const params = new URLSearchParams({
@@ -754,4 +781,263 @@ export async function getReplyAudioSource(input: {
     language: input.language,
   });
   return { uri: `${endpoint}?${params.toString()}`, headers };
+}
+
+export async function loadUserSubscription(userId: string): Promise<SubscriptionState> {
+  const fallback: SubscriptionState = {
+    tier: "free",
+    status: "free",
+    pricingRegion: "tier1_usd",
+    interval: null,
+    currentPeriodEndMs: null,
+    cancelAtPeriodEnd: false,
+    hasStripeCustomer: false,
+  };
+  if (!db) return fallback;
+  try {
+    const snap = await getDoc(doc(db, "users", userId, "billing", "subscription"));
+    if (!snap.exists()) return fallback;
+    const d = snap.data();
+    const rawTier = d.tier === "plus" || d.tier === "pro" ? d.tier : "free";
+    const status =
+      d.status === "active" ||
+      d.status === "trialing" ||
+      d.status === "past_due" ||
+      d.status === "canceled"
+        ? d.status
+        : "free";
+    const currentPeriodEndMs =
+      typeof d.currentPeriodEndMs === "number" ? d.currentPeriodEndMs : null;
+    const expired =
+      (status === "canceled" || status === "past_due") &&
+      currentPeriodEndMs !== null &&
+      currentPeriodEndMs < Date.now();
+    const pricingRegion: PricingRegion =
+      d.pricingRegion === "tier2_krw" ||
+      d.pricingRegion === "tier2_jpy" ||
+      d.pricingRegion === "tier3_usd"
+        ? d.pricingRegion
+        : "tier1_usd";
+    return {
+      tier: expired || status === "free" ? "free" : rawTier,
+      status: expired ? "canceled" : status,
+      pricingRegion,
+      interval: d.interval === "month" || d.interval === "year" ? d.interval : null,
+      currentPeriodEndMs,
+      cancelAtPeriodEnd: d.cancelAtPeriodEnd === true,
+      hasStripeCustomer: typeof d.stripeCustomerId === "string" && d.stripeCustomerId.length > 0,
+    };
+  } catch (error) {
+    console.warn("Could not load subscription:", error);
+    return fallback;
+  }
+}
+
+export async function loadUserUsage(userId: string): Promise<UsageState> {
+  const today = todayUtcDate();
+  const empty: UsageState = { dailyTurnCount: 0, dailyTtsChars: 0, lastResetDate: today };
+  if (!db) return empty;
+  try {
+    const snap = await getDoc(doc(db, "users", userId, "billing", "usage"));
+    if (!snap.exists()) return empty;
+    const d = snap.data();
+    if (d.lastResetDate !== today) return empty;
+    return {
+      dailyTurnCount: typeof d.dailyTurnCount === "number" ? Math.max(0, d.dailyTurnCount) : 0,
+      dailyTtsChars: typeof d.dailyTtsChars === "number" ? Math.max(0, d.dailyTtsChars) : 0,
+      lastResetDate: today,
+    };
+  } catch (error) {
+    console.warn("Could not load usage:", error);
+    return empty;
+  }
+}
+
+export async function loadUserCustomFriends(userId: string): Promise<Character[]> {
+  if (!db) return [];
+  try {
+    const snap = await getDocs(collection(db, "users", userId, "customFriends"));
+    return snap.docs.map((docSnap) => {
+      const d = docSnap.data();
+      const gender: Gender = d.gender === "male" ? "male" : "female";
+      const ageGroup =
+        d.ageGroup === "teen" || d.ageGroup === "forties" ? d.ageGroup : "twenties";
+      const regionPack: RegionPack =
+        d.regionPack === "en" ||
+        d.regionPack === "jp" ||
+        d.regionPack === "zh" ||
+        d.regionPack === "id" ||
+        d.regionPack === "es"
+          ? d.regionPack
+          : "kr";
+      const photoUrl = typeof d.photoUrl === "string" && d.photoUrl ? d.photoUrl : null;
+      return {
+        id: docSnap.id,
+        name: String(d.name ?? docSnap.id),
+        personality: String(d.personality ?? ""),
+        bio: String(d.bio ?? ""),
+        toneGuide: String(d.toneGuide ?? ""),
+        photoUrl,
+        gender,
+        ageGroup,
+        regionPack,
+        voice: typeof d.voiceId === "string" ? d.voiceId : `${gender}-${ageGroup}`,
+        photo: photoUrl ? { uri: photoUrl } : require("../assets/logo-mark.png"),
+        isCustom: true,
+        ownerUserId: userId,
+        editCountThisMonth: typeof d.editCountThisMonth === "number" ? d.editCountThisMonth : 0,
+        editMonthKey: typeof d.editMonthKey === "string" ? d.editMonthKey : "",
+        createdAt: typeof d.createdAtMs === "number" ? d.createdAtMs : Date.now(),
+      };
+    });
+  } catch (error) {
+    console.warn("Could not load custom friends:", error);
+    return [];
+  }
+}
+
+export async function uploadCustomFriendPhoto(
+  userId: string,
+  friendId: string,
+  photo: ArrayBuffer,
+  contentType: string,
+): Promise<string> {
+  if (!storage) throw new Error("Firebase is not configured.");
+  const extensions: Record<string, string> = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+  };
+  const extension = extensions[contentType];
+  if (!extension) throw new Error("JPG, PNG, WebP or GIF image required.");
+  if (photo.byteLength > 5 * 1024 * 1024) {
+    throw new Error("Image must be 5MB or smaller.");
+  }
+  const photoRef = ref(storage, `custom-friend-photos/${userId}/${friendId}/profile.${extension}`);
+  await uploadBytes(photoRef, new Uint8Array(photo), { contentType });
+  const url = await getDownloadURL(photoRef);
+  return `${url}${url.includes("?") ? "&" : "?"}v=${Date.now()}`;
+}
+
+export async function saveCustomFriendCloud(input: {
+  id?: string;
+  name: string;
+  personality: string;
+  bio: string;
+  toneGuide: string;
+  gender: Gender;
+  ageGroup: "teen" | "twenties" | "forties";
+  regionPack: RegionPack;
+  photoUrl?: string | null;
+}): Promise<{
+  id: string;
+  name: string;
+  personality: string;
+  bio: string;
+  toneGuide: string;
+  gender: Gender;
+  ageGroup: "teen" | "twenties" | "forties";
+  regionPack: RegionPack;
+  photoUrl: string | null;
+  voiceId: string;
+  editCountThisMonth: number;
+  editMonthKey: string;
+  createdAt: number;
+}> {
+  const result = await callFunction<{
+    ok: boolean;
+    friend: {
+      id: string;
+      name: string;
+      personality: string;
+      bio: string;
+      toneGuide: string;
+      gender: Gender;
+      ageGroup: "teen" | "twenties" | "forties";
+      regionPack: RegionPack;
+      photoUrl: string | null;
+      voiceId: string;
+      editCountThisMonth: number;
+      editMonthKey: string;
+      createdAt: number;
+    };
+  }>("saveCustomFriend", input);
+  return result.friend;
+}
+
+export async function deleteCustomFriendCloud(friendId: string): Promise<void> {
+  await callFunction<{ ok: boolean }>("deleteCustomFriend", { friendId });
+}
+
+export async function createStripeCheckoutSession(input: {
+  tier: "pro" | "plus";
+  interval: BillingInterval;
+  pricingRegion: PricingRegion;
+}): Promise<string> {
+  const result = await callFunction<{ url: string }>("createStripeCheckout", input);
+  if (!result.url) throw new Error("Checkout URL missing.");
+  return result.url;
+}
+
+export async function createStripePortalSession(): Promise<string> {
+  const result = await callFunction<{ url: string }>("createStripePortal", {});
+  if (!result.url) throw new Error("Portal URL missing.");
+  return result.url;
+}
+
+export async function recordTurnUsageCloud(): Promise<{
+  allowed: boolean;
+  dailyTurnCount: number;
+  dailyTurnLimit: number;
+  lastResetDate: string;
+}> {
+  const token = await getIdToken();
+  const response = await fetch(`${FUNCTIONS_BASE_URL}/recordTurnUsage`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({}),
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | {
+        allowed?: boolean;
+        dailyTurnCount?: number;
+        dailyTurnLimit?: number;
+        lastResetDate?: string;
+        error?: string;
+      }
+    | null;
+  if (response.status === 429) {
+    return {
+      allowed: false,
+      dailyTurnCount: payload?.dailyTurnCount ?? 15,
+      dailyTurnLimit: payload?.dailyTurnLimit ?? 15,
+      lastResetDate: payload?.lastResetDate ?? todayUtcDate(),
+    };
+  }
+  if (!response.ok || !payload) {
+    throw new Error(payload?.error || `Request failed (${response.status}).`);
+  }
+  return {
+    allowed: payload.allowed !== false,
+    dailyTurnCount: payload.dailyTurnCount ?? 0,
+    dailyTurnLimit: payload.dailyTurnLimit ?? 15,
+    lastResetDate: payload.lastResetDate ?? todayUtcDate(),
+  };
+}
+
+export async function syncAdminCloud(): Promise<{
+  ok: boolean;
+  claimsSynced: boolean;
+  stats: {
+    characterCount: number;
+    reportCount: number;
+    activePro: number;
+    activePlus: number;
+  };
+}> {
+  return callFunction("syncAdmin", {});
 }

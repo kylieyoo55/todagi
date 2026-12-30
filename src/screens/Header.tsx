@@ -34,6 +34,7 @@ export function Header() {
           {isAdmin && lang === "ko" ? (
             <NavButton label={text("petTab")} active={screen === "pet"} onPress={() => setScreen("pet")} />
           ) : null}
+          <NavButton label={text("pricingTab")} active={screen === "pricing"} onPress={() => setScreen("pricing")} />
           <NavButton label={text("guidelines")} active={screen === "guidelines"} onPress={() => setScreen("guidelines")} />
           <NavButton label={text("settings")} active={screen === "settings"} onPress={() => setScreen("settings")} />
           {isAdmin ? <NavButton label={text("admin")} active={screen === "admin"} onPress={() => setScreen("admin")} /> : null}

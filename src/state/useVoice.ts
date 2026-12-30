@@ -85,19 +85,29 @@ async function blobToBase64(blob: Blob): Promise<string> {
 export function useVoice({
   screen,
   canUseVoice,
+  isAdmin,
+  ttsDailyCharLimit,
+  dailyTtsChars,
   chatLang,
   text,
   setNotice,
   setDraft,
   canStartRecording,
+  onRequireUpgrade,
+  onTtsUsageUpdate,
 }: {
   screen: ScreenName;
   canUseVoice: boolean;
+  isAdmin: boolean;
+  ttsDailyCharLimit: number;
+  dailyTtsChars: number;
   chatLang: Language;
   text: (key: TranslationKey) => string;
   setNotice: (message: string) => void;
   setDraft: Dispatch<SetStateAction<string>>;
   canStartRecording: () => boolean;
+  onRequireUpgrade: () => void;
+  onTtsUsageUpdate: (nextCharsUsed: number) => void;
 }) {
   const showVoiceError = (error: unknown) => {
     console.error(error);
@@ -110,6 +120,7 @@ export function useVoice({
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const playerRef = useRef<AudioPlayer | null>(null);
   const browserSpeechRef = useRef<BrowserSpeechRecognition | null>(null);
+  const audioCacheRef = useRef<Map<string, string>>(new Map());
 
   function toggleBrowserSpeech(SpeechRecognitionCtor: new () => BrowserSpeechRecognition) {
     if (browserSpeechRef.current) {
@@ -227,19 +238,41 @@ export function useVoice({
   }
 
   async function speakReply(messageId: string, content: string, character: Character) {
-    if (!canUseVoice) return;
     if (speakingMessageId === messageId) {
       stopSpeaking();
+      return;
+    }
+    if (!isAdmin && ttsDailyCharLimit <= 0) {
+      onRequireUpgrade();
+      return;
+    }
+    const cachedUri = audioCacheRef.current.get(messageId);
+    if (!cachedUri && !isAdmin && dailyTtsChars + content.length > ttsDailyCharLimit) {
+      setNotice(text("ttsLimitReached"));
       return;
     }
     stopSpeaking();
     setSpeakingMessageId(messageId);
     try {
-      const source = await getReplyAudioSource({
-        text: content,
-        voiceId: character.voice,
-        language: chatLang,
-      });
+      let source: { uri: string; headers?: Record<string, string> };
+      if (cachedUri) {
+        source = { uri: cachedUri };
+      } else {
+        const fetched = await getReplyAudioSource({
+          text: content,
+          voiceId: character.voice,
+          language: chatLang,
+        });
+        source = fetched;
+        if (Platform.OS === "web") {
+          audioCacheRef.current.set(messageId, fetched.uri);
+        }
+        onTtsUsageUpdate(
+          typeof fetched.charsUsed === "number"
+            ? fetched.charsUsed
+            : dailyTtsChars + content.length,
+        );
+      }
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       const player = createAudioPlayer(source);
       playerRef.current = player;
@@ -249,16 +282,23 @@ export function useVoice({
       player.play();
     } catch (error) {
       stopSpeaking();
-      showVoiceError(error);
+      const msg = error instanceof Error ? error.message : "";
+      if (msg.includes("tts_upgrade_required")) {
+        onRequireUpgrade();
+      } else if (msg.includes("tts_daily_limit_reached")) {
+        setNotice(text("ttsLimitReached"));
+      } else {
+        showVoiceError(error);
+      }
     }
   }
 
   useEffect(() => {
-    if (screen !== "chat" || !canUseVoice) {
+    if (screen !== "chat") {
       stopSpeaking();
       browserSpeechRef.current?.abort();
     }
-  }, [screen, canUseVoice]);
+  }, [screen]);
 
   useEffect(() => {
     if (screen === "chat" || !recorder.isRecording) return;

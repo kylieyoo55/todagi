@@ -1,14 +1,25 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { onRequest, type Request } from "firebase-functions/v2/https";
+import {
+  consumeTtsQuota,
+  consumeTurnQuota,
+  createStripeCheckout,
+  createStripePortal,
+  getUserSubscription,
+  recordTurnUsage,
+  stripeWebhook,
+} from "./billing";
 import { buildChatSystemPrompt, buildSummaryPrompt, getLocalizedCharacterField } from "./prompts";
 import {
   auth,
   BUNDLED_PET_FALLBACKS,
   classifySafetyMessage,
   consumeGuestQuota,
+  currentMonthKey,
   db,
   geminiApiKey,
   getGeminiClient,
+  getTierLimits,
   isAdminUser,
   isVoiceEnabledForAll,
   LANGUAGE_BCP47,
@@ -21,6 +32,8 @@ import {
   type Language,
   type RegionPack,
 } from "./shared";
+
+export { createStripeCheckout, createStripePortal, recordTurnUsage, stripeWebhook };
 
 const REGION = "asia-northeast3";
 const MAX_HISTORY = 20;
@@ -132,7 +145,36 @@ function getBearerError(req: Request): boolean {
   return !req.headers.authorization?.startsWith("Bearer ");
 }
 
-async function getCharacterDoc(characterId: string): Promise<CharacterDoc | null> {
+async function getCharacterDoc(characterId: string, uid?: string): Promise<CharacterDoc | null> {
+  if (characterId.startsWith("custom-") && uid) {
+    const customSnap = await db
+      .collection("users")
+      .doc(uid)
+      .collection("customFriends")
+      .doc(characterId)
+      .get();
+    if (!customSnap.exists) return null;
+    const data = customSnap.data() as Partial<CharacterDoc>;
+    return {
+      id: customSnap.id,
+      name: data.name ?? customSnap.id,
+      personality: data.personality ?? "",
+      bio: data.bio ?? "",
+      toneGuide: data.toneGuide ?? "",
+      gender: data.gender === "male" ? "male" : "female",
+      ageGroup:
+        data.ageGroup === "teen" || data.ageGroup === "forties" ? data.ageGroup : "twenties",
+      regionPack:
+        data.regionPack && (REGION_PACKS as readonly string[]).includes(data.regionPack)
+          ? data.regionPack
+          : "kr",
+      appearance: data.appearance,
+      photoUrl: data.photoUrl ?? null,
+      voiceId: data.voiceId,
+      isPet: false,
+      adminOnly: false,
+    };
+  }
   const snap = await db.collection("characters").doc(characterId).get();
   if (!snap.exists) return BUNDLED_PET_FALLBACKS[characterId] ?? null;
   const data = snap.data() as Partial<CharacterDoc>;
@@ -262,7 +304,7 @@ export const chat = onRequest(
     }
 
     const character =
-      (await getCharacterDoc(body.characterId)) ??
+      (await getCharacterDoc(body.characterId, user?.uid)) ??
       ({
         id: body.characterId,
         name: body.characterId,
@@ -285,6 +327,8 @@ export const chat = onRequest(
     let memory = typeof body.memory === "string" ? body.memory.slice(0, 3500) : "";
     let nickname = typeof body.nickname === "string" ? body.nickname.slice(0, 30) : "";
     let userMessageCount = 0;
+    let allowLongTermMemory = true;
+    let maxHistoryTurns = MAX_HISTORY;
 
     if (user) {
       const profileSnap = await db.collection("profiles").doc(user.uid).get();
@@ -295,6 +339,10 @@ export const chat = onRequest(
       }
       if (typeof profile.nickname === "string") nickname = profile.nickname;
       const admin = await isAdminUser(user);
+      const sub = await getUserSubscription(user.uid);
+      const limits = getTierLimits(sub.tier, sub.pricingRegion, admin);
+      allowLongTermMemory = limits.longTermMemory;
+      maxHistoryTurns = limits.maxHistoryTurns;
 
       const relRef = db
         .collection("users")
@@ -314,7 +362,7 @@ export const chat = onRequest(
           .collection("relationships")
           .where("status", "==", "confirmed")
           .get();
-        if (confirmedSnap.size >= 2) {
+        if (confirmedSnap.size >= limits.maxActiveFriends) {
           res.status(409).json({ error: "friend_limit_reached" });
           return;
         }
@@ -330,7 +378,13 @@ export const chat = onRequest(
         }
       }
 
-      memory = typeof rel.memoryNote === "string" ? rel.memoryNote : "";
+      const turnQuota = await consumeTurnQuota(user.uid, sub.tier, sub.pricingRegion, admin);
+      if (!turnQuota.allowed) {
+        res.status(429).json({ error: "daily_turn_limit_reached", ...turnQuota });
+        return;
+      }
+
+      memory = allowLongTermMemory && typeof rel.memoryNote === "string" ? rel.memoryNote : "";
       userMessageCount = (typeof rel.userMessageCount === "number" ? rel.userMessageCount : 0) + 1;
       const isCrisis = classifySafetyMessage(content) === "crisis";
       const nowMs = Date.now();
@@ -344,7 +398,7 @@ export const chat = onRequest(
       const recentSnap = await relRef
         .collection("messages")
         .orderBy("createdAtMs", "desc")
-        .limit(MAX_HISTORY)
+        .limit(maxHistoryTurns)
         .get();
       history = safeHistory(
         recentSnap.docs
@@ -367,7 +421,9 @@ export const chat = onRequest(
         res.status(429).json({ error: "Guest message limit reached." });
         return;
       }
-      history = [...history, { role: "user" as const, content }].slice(-MAX_HISTORY);
+      allowLongTermMemory = false;
+      memory = "";
+      history = [...history, { role: "user" as const, content }].slice(-10);
     }
 
     const safety = classifySafetyMessage(content);
@@ -422,7 +478,7 @@ export const chat = onRequest(
         lastMessage: reply,
         updatedAt: FieldValue.serverTimestamp(),
       });
-      if (userMessageCount > 0 && userMessageCount % 6 === 0) {
+      if (allowLongTermMemory && userMessageCount > 0 && userMessageCount % 6 === 0) {
         try {
           const updatedMemory = await summarizeConversation(memory, history, chatLang);
           await relRef.update({
@@ -465,12 +521,14 @@ export const startChat = onRequest({ region: REGION, cors: true }, async (req, r
     return;
   }
 
-  const character = await getCharacterDoc(body.characterId);
+  const character = await getCharacterDoc(body.characterId, user.uid);
   if (!character && !body.fallbackBio) {
     res.status(404).json({ error: "Friend not found." });
     return;
   }
   const admin = await isAdminUser(user);
+  const sub = await getUserSubscription(user.uid);
+  const limits = getTierLimits(sub.tier, sub.pricingRegion, admin);
   if ((character?.adminOnly || body.characterId.startsWith("pet-")) && !admin) {
     res.status(403).json({ error: "Admin permission is required for this character." });
     return;
@@ -517,7 +575,7 @@ export const startChat = onRequest({ region: REGION, cors: true }, async (req, r
     const created = await db.runTransaction(async (tx) => {
       if (!admin) {
         const confirmedSnap = await tx.get(relCol.where("status", "==", "confirmed"));
-        if (confirmedSnap.size >= 2) {
+        if (confirmedSnap.size >= limits.maxActiveFriends) {
           throw new Error("friend_limit_reached");
         }
       }
@@ -592,6 +650,8 @@ export const confirmFriend = onRequest({ region: REGION, cors: true }, async (re
     return;
   }
   const admin = await isAdminUser(user);
+  const sub = await getUserSubscription(user.uid);
+  const limits = getTierLimits(sub.tier, sub.pricingRegion, admin);
   const relCol = db.collection("users").doc(user.uid).collection("relationships");
   const relRef = relCol.doc(relationshipId);
   try {
@@ -601,7 +661,7 @@ export const confirmFriend = onRequest({ region: REGION, cors: true }, async (re
       if (snap.data()?.status === "confirmed") return;
       if (!admin) {
         const confirmedSnap = await tx.get(relCol.where("status", "==", "confirmed"));
-        if (confirmedSnap.size >= 2) throw new Error("friend_limit_reached");
+        if (confirmedSnap.size >= limits.maxActiveFriends) throw new Error("friend_limit_reached");
       }
       tx.update(relRef, {
         status: "confirmed",
@@ -960,11 +1020,11 @@ export const voiceTts = onRequest(
       return;
     }
     const user = await verifyOptionalUser(req);
-    const admin = await isAdminUser(user);
-    if (!admin && !isVoiceEnabledForAll()) {
-      res.status(403).json({ error: "Voice output is enabled for admin testing only." });
+    if (!user && !isVoiceEnabledForAll()) {
+      res.status(401).json({ error: "tts_upgrade_required" });
       return;
     }
+    const admin = user ? await isAdminUser(user) : false;
 
     const text =
       req.method === "GET"
@@ -977,6 +1037,30 @@ export const voiceTts = onRequest(
     if (!text) {
       res.status(400).json({ error: "Text is required." });
       return;
+    }
+
+    let charsUsed = 0;
+    let charsLimit = 999999;
+    if (user && !admin && !isVoiceEnabledForAll()) {
+      const sub = await getUserSubscription(user.uid);
+      const quota = await consumeTtsQuota(
+        user.uid,
+        text.length,
+        sub.tier,
+        sub.pricingRegion,
+        false,
+      );
+      if (!quota.allowed) {
+        const code = quota.reason === "tts_upgrade_required" ? 402 : 429;
+        res.status(code).json({
+          error: quota.reason ?? "tts_daily_limit_reached",
+          charsUsed: quota.dailyTtsChars,
+          charsLimit: quota.ttsDailyCharLimit,
+        });
+        return;
+      }
+      charsUsed = quota.dailyTtsChars;
+      charsLimit = quota.ttsDailyCharLimit;
     }
 
     try {
@@ -1016,6 +1100,9 @@ export const voiceTts = onRequest(
       const audioBuffer = Buffer.from(base64Audio, "base64");
       res.setHeader("Content-Type", "audio/wav");
       res.setHeader("Cache-Control", "private, max-age=3600");
+      res.setHeader("X-TTS-Chars-Used", String(charsUsed));
+      res.setHeader("X-TTS-Chars-Limit", String(charsLimit));
+      res.setHeader("Access-Control-Expose-Headers", "X-TTS-Chars-Used, X-TTS-Chars-Limit");
       res.status(200).send(audioBuffer);
     } catch (error) {
       console.error("Google Voice TTS failed", error);
@@ -1153,4 +1240,240 @@ export const seedCharacters = onRequest({ region: REGION, cors: true }, async (r
   }
   await batch.commit();
   res.json({ ok: true, count });
+});
+
+export const saveCustomFriend = onRequest({ region: REGION, cors: true }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Method not allowed." });
+    return;
+  }
+  const user = await verifyOptionalUser(req);
+  if (!user) {
+    res.status(401).json({ error: "Authentication is required." });
+    return;
+  }
+
+  const body = (req.body ?? {}) as {
+    id?: string;
+    name?: string;
+    personality?: string;
+    bio?: string;
+    toneGuide?: string;
+    gender?: string;
+    ageGroup?: string;
+    regionPack?: string;
+    photoUrl?: string | null;
+  };
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 30) : "";
+  if (!name) {
+    res.status(400).json({ error: "Friend name is required." });
+    return;
+  }
+  const personality = typeof body.personality === "string" ? body.personality.trim().slice(0, 120) : "";
+  const bio = typeof body.bio === "string" ? body.bio.trim().slice(0, 300) : "";
+  const toneGuide = typeof body.toneGuide === "string" ? body.toneGuide.trim().slice(0, 800) : "";
+  const gender: "female" | "male" = body.gender === "male" ? "male" : "female";
+  const ageGroup: "teen" | "twenties" | "forties" =
+    body.ageGroup === "teen" || body.ageGroup === "forties" ? body.ageGroup : "twenties";
+  const regionPack: RegionPack =
+    body.regionPack && (REGION_PACKS as readonly string[]).includes(body.regionPack)
+      ? (body.regionPack as RegionPack)
+      : "kr";
+  const photoUrl =
+    typeof body.photoUrl === "string" && body.photoUrl.trim()
+      ? body.photoUrl.trim().slice(0, 2000)
+      : null;
+
+  const admin = await isAdminUser(user);
+  const sub = await getUserSubscription(user.uid);
+  const limits = getTierLimits(sub.tier, sub.pricingRegion, admin);
+
+  if (limits.customCharacterLimit <= 0) {
+    res.status(402).json({ error: "custom_friend_upgrade_required" });
+    return;
+  }
+
+  const colRef = db.collection("users").doc(user.uid).collection("customFriends");
+  const monthKey = currentMonthKey();
+  const isEdit = typeof body.id === "string" && body.id.startsWith("custom-");
+  const friendId = isEdit
+    ? body.id!
+    : `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const docRef = colRef.doc(friendId);
+
+  try {
+    const saved = await db.runTransaction(async (tx) => {
+      if (isEdit) {
+        const snap = await tx.get(docRef);
+        if (!snap.exists) throw new Error("custom_friend_not_found");
+        const prev = snap.data() ?? {};
+        const prevMonth = typeof prev.editMonthKey === "string" ? prev.editMonthKey : "";
+        const prevCount =
+          prevMonth === monthKey && typeof prev.editCountThisMonth === "number"
+            ? prev.editCountThisMonth
+            : 0;
+        if (!admin && limits.customEditsPerMonth < 999 && prevCount >= limits.customEditsPerMonth) {
+          throw new Error("custom_friend_edit_limit_reached");
+        }
+        const nextCount = prevCount + 1;
+        const record = {
+          name,
+          personality,
+          bio,
+          toneGuide,
+          gender,
+          ageGroup,
+          regionPack,
+          photoUrl,
+          voiceId: `${gender}-${ageGroup}`,
+          isCustom: true,
+          ownerUserId: user.uid,
+          editMonthKey: monthKey,
+          editCountThisMonth: nextCount,
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        tx.set(docRef, record, { merge: true });
+        return {
+          id: friendId,
+          ...record,
+          createdAt: typeof prev.createdAtMs === "number" ? prev.createdAtMs : Date.now(),
+        };
+      }
+
+      const existingSnap = await tx.get(colRef);
+      if (!admin && existingSnap.size >= limits.customCharacterLimit) {
+        throw new Error("custom_friend_limit_reached");
+      }
+      const nowMs = Date.now();
+      const record = {
+        name,
+        personality,
+        bio,
+        toneGuide,
+        gender,
+        ageGroup,
+        regionPack,
+        photoUrl,
+        voiceId: `${gender}-${ageGroup}`,
+        isCustom: true,
+        ownerUserId: user.uid,
+        editMonthKey: monthKey,
+        editCountThisMonth: 0,
+        createdAtMs: nowMs,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      tx.set(docRef, record);
+      return {
+        id: friendId,
+        name,
+        personality,
+        bio,
+        toneGuide,
+        gender,
+        ageGroup,
+        regionPack,
+        photoUrl,
+        voiceId: `${gender}-${ageGroup}`,
+        isCustom: true,
+        ownerUserId: user.uid,
+        editMonthKey: monthKey,
+        editCountThisMonth: 0,
+        createdAt: nowMs,
+      };
+    });
+    res.json({ ok: true, friend: saved });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : "unknown";
+    if (msg === "custom_friend_limit_reached") {
+      res.status(402).json({ error: msg });
+      return;
+    }
+    if (msg === "custom_friend_edit_limit_reached") {
+      res.status(403).json({ error: msg });
+      return;
+    }
+    if (msg === "custom_friend_not_found") {
+      res.status(404).json({ error: msg });
+      return;
+    }
+    console.error("saveCustomFriend failed", error);
+    res.status(500).json({ error: "Could not save custom friend." });
+  }
+});
+
+export const deleteCustomFriend = onRequest({ region: REGION, cors: true }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Method not allowed." });
+    return;
+  }
+  const user = await verifyOptionalUser(req);
+  if (!user) {
+    res.status(401).json({ error: "Authentication is required." });
+    return;
+  }
+  const friendId = typeof (req.body as { friendId?: string })?.friendId === "string"
+    ? (req.body as { friendId?: string }).friendId!.trim()
+    : "";
+  if (!friendId || !friendId.startsWith("custom-")) {
+    res.status(400).json({ error: "A valid custom friend id is required." });
+    return;
+  }
+  await db.collection("users").doc(user.uid).collection("customFriends").doc(friendId).delete();
+  res.json({ ok: true });
+});
+
+export const syncAdmin = onRequest({ region: REGION, cors: true }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Method not allowed." });
+    return;
+  }
+  const user = await verifyOptionalUser(req);
+  if (!(await isAdminUser(user))) {
+    res.status(403).json({ error: "Admin permission is required." });
+    return;
+  }
+  try {
+    const authUser = await auth.getUser(user!.uid);
+    await auth.setCustomUserClaims(user!.uid, {
+      ...(authUser.customClaims ?? {}),
+      admin: true,
+    });
+    await db.collection("userRoles").doc(user!.uid).set(
+      {
+        role: "admin",
+        email: user!.email ?? "",
+        syncedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+
+    const [charSnap, reportSnap, subSnap] = await Promise.all([
+      db.collection("characters").get(),
+      db.collection("reports").get(),
+      db.collection("adminSubscriptions").get(),
+    ]);
+    let activePro = 0;
+    let activePlus = 0;
+    for (const d of subSnap.docs) {
+      const sd = d.data();
+      if (sd.status === "active" || sd.status === "trialing") {
+        if (sd.tier === "pro") activePro += 1;
+        else if (sd.tier === "plus") activePlus += 1;
+      }
+    }
+    res.json({
+      ok: true,
+      claimsSynced: true,
+      stats: {
+        characterCount: charSnap.size,
+        reportCount: reportSnap.size,
+        activePro,
+        activePlus,
+      },
+    });
+  } catch (error) {
+    console.error("syncAdmin failed", error);
+    res.status(500).json({ error: "Could not sync admin account." });
+  }
 });

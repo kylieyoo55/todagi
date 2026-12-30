@@ -15,6 +15,8 @@ export function FriendsScreen() {
     displayCharacterCatalog,
     setActiveRelationshipId,
     isAdmin,
+    tierLimits,
+    openCreateCustomFriend,
     lang,
     text,
     leaveFriend,
@@ -39,7 +41,19 @@ export function FriendsScreen() {
   }
   return (
     <ScrollView contentContainerStyle={[styles.page, wide && styles.pageWide]}>
-      <PageHeading title={text("myFriends")} subtitle={`${text("activeFriends")} ${confirmedRelationships.length} / ${isAdmin ? "∞" : "2"}`} />
+      <PageHeading
+        title={text("myFriends")}
+        subtitle={`${text("activeFriends")} ${confirmedRelationships.length} / ${isAdmin || tierLimits.maxActiveFriends >= 100 ? "∞" : tierLimits.maxActiveFriends}`}
+      />
+      <View style={styles.friendsTopAction}>
+        <Pill
+          label={`+ ${text("createCustomFriend")}`}
+          compact
+          inline
+          variant="continuing"
+          onPress={openCreateCustomFriend}
+        />
+      </View>
       <View style={[styles.characterGrid, wide && styles.characterGridWide]}>
         {confirmedRelationships.map((relationship) => {
           const character = displayCharacterCatalog.find((item) => item.id === relationship.characterId);
