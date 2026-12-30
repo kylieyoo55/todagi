@@ -74,7 +74,7 @@ import { useCharacterEditor } from "./useCharacterEditor";
 import { useConversationMemory } from "./useConversationMemory";
 import { useVoice } from "./useVoice";
 
-const BURST_DEBOUNCE_MS = 1500;
+const BURST_DEBOUNCE_MS = 2500;
 const REPLY_DELAY_MS = 4000;
 
 export function useTodagiApp() {
@@ -115,6 +115,9 @@ export function useTodagiApp() {
   const [typingRelationshipId, setTypingRelationshipId] = useState<string | null>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
+  const draftRef = useRef("");
+  const activeRelationshipIdRef = useRef<string | null>(null);
+  const lastTypedAtRef = useRef(0);
   const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeqRef = useRef(0);
   const pendingBurstRef = useRef<{
@@ -125,6 +128,8 @@ export function useTodagiApp() {
     lastSentAt: number;
   } | null>(null);
   const [draft, setDraft] = useState("");
+  draftRef.current = draft;
+  activeRelationshipIdRef.current = activeRelationshipId;
   const [tick, setTick] = useState(Date.now());
   const [authUser, setAuthUser] = useState<{ id: string; email?: string | null } | null>(null);
   const [authChecked, setAuthChecked] = useState(!auth);
@@ -1082,10 +1087,42 @@ export function useTodagiApp() {
     }));
   }
 
+  function updateDraft(value: string) {
+    const next = value.slice(0, 1000);
+    setDraft(next);
+    draftRef.current = next;
+    lastTypedAtRef.current = Date.now();
+    if (
+      next.trim().length > 0 &&
+      pendingBurstRef.current &&
+      pendingBurstRef.current.relationshipId === activeRelationshipIdRef.current &&
+      burstTimerRef.current
+    ) {
+      const seq = requestSeqRef.current;
+      clearTimeout(burstTimerRef.current);
+      burstTimerRef.current = setTimeout(() => {
+        burstTimerRef.current = null;
+        void flushBurst(seq);
+      }, BURST_DEBOUNCE_MS);
+    }
+  }
+
   async function flushBurst(seq: number) {
     if (requestSeqRef.current !== seq) return;
     const burst = pendingBurstRef.current;
     if (!burst) return;
+    if (
+      draftRef.current.trim().length > 0 &&
+      burst.relationshipId === activeRelationshipIdRef.current &&
+      Date.now() - lastTypedAtRef.current < 8000
+    ) {
+      if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+      burstTimerRef.current = setTimeout(() => {
+        burstTimerRef.current = null;
+        void flushBurst(seq);
+      }, BURST_DEBOUNCE_MS);
+      return;
+    }
     const { relationshipId, character, messageIds, contents, lastSentAt } = burst;
     const combinedContent = contents.join("\n").slice(0, 1000);
     const idSet = new Set(messageIds);
@@ -1489,6 +1526,7 @@ export function useTodagiApp() {
     transcribingVoice,
     draft,
     setDraft,
+    updateDraft,
     tick,
     setTick,
     authUser,

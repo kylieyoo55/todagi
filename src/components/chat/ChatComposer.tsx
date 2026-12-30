@@ -13,7 +13,7 @@ import { SendIcon } from "../icons/SendIcon";
 export function ChatComposer() {
   const {
     draft,
-    setDraft,
+    updateDraft,
     trialExpired,
     canUseVoice,
     recordingVoice,
@@ -48,16 +48,26 @@ export function ChatComposer() {
         ) : null}
         <TextInput
           value={draft}
-          onChangeText={(value) => setDraft(value.slice(0, 1000))}
+          onChangeText={(value) => updateDraft(value)}
           placeholder={recordingVoice ? text("recordingPrompt") : text("chatInput")}
           placeholderTextColor={colors.muted}
           multiline
           maxLength={1000}
           editable={!trialExpired}
-          onSubmitEditing={() => void sendMessage()}
           onKeyPress={(event) => {
-            const native = event.nativeEvent as { key: string; shiftKey?: boolean };
-            if (Platform.OS === "web" && native.key === "Enter" && !native.shiftKey) {
+            if (Platform.OS !== "web") return;
+            const native = event.nativeEvent as {
+              key?: string;
+              shiftKey?: boolean;
+              isComposing?: boolean;
+              keyCode?: number;
+            };
+            if (native.isComposing === true || native.keyCode === 229) return;
+            const isCoarsePointer =
+              typeof window !== "undefined" &&
+              window.matchMedia?.("(pointer: coarse)").matches;
+            if (isCoarsePointer) return;
+            if (native.key === "Enter" && !native.shiftKey) {
               (event as unknown as { preventDefault?: () => void }).preventDefault?.();
               if (!sendDisabled) void sendMessage();
             }
